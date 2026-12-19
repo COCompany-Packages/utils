@@ -93,8 +93,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version-file: '.nvmrc'
-          registry-url: ${{ vars.NPM_REGISTRY_URL || 'https://registry.npmjs.org' }}
-          scope: '@co-company'
           cache: 'npm'
 
       - name: Install dependencies
@@ -102,9 +100,6 @@ jobs:
 
       - name: Compute & apply dynamic SemVer bump
         id: bump
-        env:
-          NPM_REGISTRY_URL: ${{ vars.NPM_REGISTRY_URL || 'https://registry.npmjs.org' }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             node scripts/bump-version.mjs --type=${{ inputs.release_type || 'auto' }} --dry-run
@@ -125,14 +120,12 @@ jobs:
           npm run build
           npm run test:integration
 
-      - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish to npm via Trusted Publishing (OIDC)
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            npm publish --access public --dry-run
+            npm publish --provenance --access public --dry-run
           else
-            npm publish --access public
+            npm publish --provenance --access public
           fi
 
       - name: Commit bumped version, CHANGELOG & push git tag

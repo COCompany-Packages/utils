@@ -5,6 +5,14 @@
   "type": "module",
   "license": "MIT",
   "author": "C. O. Company",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/COCompany-Packages/utils.git"
+  },
+  "homepage": "https://github.com/COCompany-Packages/utils#readme",
+  "bugs": {
+    "url": "https://github.com/COCompany-Packages/utils/issues"
+  },
   "sideEffects": false,
   "engines": {
     "node": ">=26.0.0"

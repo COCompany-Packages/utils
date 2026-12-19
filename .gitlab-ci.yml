@@ -97,16 +97,16 @@ publish_npm:
   rules:
     - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE !~ /\[skip ci\]|chore\(release\):/'
       when: on_success
+  id_tokens:
+    NPM_ID_TOKEN:
+      aud: 'npm:registry.npmjs.org'
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
   variables:
     GIT_DEPTH: '0'
   <<: *npm_install
   script:
     - |
-      REGISTRY="${NPM_REGISTRY_URL:-https://registry.npmjs.org}"
-      HOST="${REGISTRY#https://}"
-      HOST="${HOST#http://}"
-      echo "@co-company:registry=${REGISTRY}" > .npmrc
-      echo "//${HOST%/}/:_authToken=${NPM_TOKEN:-$CI_JOB_TOKEN}" >> .npmrc
       BUMP_JSON=$(node scripts/bump-version.mjs --type=auto)
       VERSION=$(node -e "console.log(JSON.parse(process.argv[1]).nextVersion)" "$BUMP_JSON")
       BUMP_TYPE=$(node -e "console.log(JSON.parse(process.argv[1]).bumpType)" "$BUMP_JSON")
@@ -114,7 +114,7 @@ publish_npm:
       node scripts/update-changelog.mjs --version="${VERSION}" --bump-type="${BUMP_TYPE}"
       npm run build
       npm run test:integration
-      npm publish --access public
+      npm publish --provenance --access public
       if [ -n "${GITLAB_RELEASE_TOKEN:-}" ]; then
         git config user.name "gitlab-ci[bot]"
         git config user.email "gitlab-ci@noreply.local"
