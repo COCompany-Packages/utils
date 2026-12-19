@@ -39,7 +39,7 @@ for (const file of [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'tests'))]) {
 
 // 3. Verify bilingual Markdown documentation pairs (.md + .es.md)
 const mdFiles = [
-  ...readdirSync(ROOT).filter((f) => f.endsWith('.md')).map((f) => join(ROOT, f)),
+  ...readdirSync(ROOT).filter((f) => f.endsWith('.md') && !f.startsWith('.')).map((f) => join(ROOT, f)),
   ...walk(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')),
 ];
 const mdSet = new Set(mdFiles);
