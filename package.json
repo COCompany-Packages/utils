@@ -1,0 +1,173 @@
+{
+  "name": "@co-company/utils",
+  "version": "1.0.0",
+  "description": "Centralized, zero-dependency TypeScript utilities, Temporal API helpers, structured errors, pipelines, parsers, and Node.js security helpers for C. O. Company.",
+  "type": "module",
+  "license": "MIT",
+  "author": "C. O. Company",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.cjs"
+    },
+    "./types": {
+      "types": "./dist/types/types/index.d.ts",
+      "import": "./dist/esm/types/index.js",
+      "require": "./dist/cjs/types/index.cjs"
+    },
+    "./errors": {
+      "types": "./dist/types/errors/index.d.ts",
+      "import": "./dist/esm/errors/index.js",
+      "require": "./dist/cjs/errors/index.cjs"
+    },
+    "./result": {
+      "types": "./dist/types/result/index.d.ts",
+      "import": "./dist/esm/result/index.js",
+      "require": "./dist/cjs/result/index.cjs"
+    },
+    "./pipeline": {
+      "types": "./dist/types/pipeline/index.d.ts",
+      "import": "./dist/esm/pipeline/index.js",
+      "require": "./dist/cjs/pipeline/index.cjs"
+    },
+    "./decorators": {
+      "types": "./dist/types/decorators/index.d.ts",
+      "import": "./dist/esm/decorators/index.js",
+      "require": "./dist/cjs/decorators/index.cjs"
+    },
+    "./string": {
+      "types": "./dist/types/string/index.d.ts",
+      "import": "./dist/esm/string/index.js",
+      "require": "./dist/cjs/string/index.cjs"
+    },
+    "./number": {
+      "types": "./dist/types/number/index.d.ts",
+      "import": "./dist/esm/number/index.js",
+      "require": "./dist/cjs/number/index.cjs"
+    },
+    "./temporal": {
+      "types": "./dist/types/temporal/index.d.ts",
+      "import": "./dist/esm/temporal/index.js",
+      "require": "./dist/cjs/temporal/index.cjs"
+    },
+    "./object": {
+      "types": "./dist/types/object/index.d.ts",
+      "import": "./dist/esm/object/index.js",
+      "require": "./dist/cjs/object/index.cjs"
+    },
+    "./color": {
+      "types": "./dist/types/color/index.d.ts",
+      "import": "./dist/esm/color/index.js",
+      "require": "./dist/cjs/color/index.cjs"
+    },
+    "./pagination": {
+      "types": "./dist/types/pagination/index.d.ts",
+      "import": "./dist/esm/pagination/index.js",
+      "require": "./dist/cjs/pagination/index.cjs"
+    },
+    "./http": {
+      "types": "./dist/types/http/index.d.ts",
+      "import": "./dist/esm/http/index.js",
+      "require": "./dist/cjs/http/index.cjs"
+    },
+    "./env": {
+      "types": "./dist/types/env/index.d.ts",
+      "import": "./dist/esm/env/index.js",
+      "require": "./dist/cjs/env/index.cjs"
+    },
+    "./polling": {
+      "types": "./dist/types/polling/index.d.ts",
+      "import": "./dist/esm/polling/index.js",
+      "require": "./dist/cjs/polling/index.cjs"
+    },
+    "./documents": {
+      "types": "./dist/types/documents/index.d.ts",
+      "import": "./dist/esm/documents/index.js",
+      "require": "./dist/cjs/documents/index.cjs"
+    },
+    "./events": {
+      "types": "./dist/types/events/index.d.ts",
+      "import": "./dist/esm/events/index.js",
+      "require": "./dist/cjs/events/index.cjs"
+    },
+    "./browser": {
+      "types": "./dist/types/browser/index.d.ts",
+      "import": "./dist/esm/browser/index.js",
+      "require": "./dist/cjs/browser/index.cjs"
+    },
+    "./stores": {
+      "types": "./dist/types/stores/index.d.ts",
+      "import": "./dist/esm/stores/index.js",
+      "require": "./dist/cjs/stores/index.cjs"
+    },
+    "./node": {
+      "types": "./dist/types/node/index.d.ts",
+      "import": "./dist/esm/node/index.js",
+      "require": "./dist/cjs/node/index.cjs"
+    },
+    "./nestjs": {
+      "types": "./dist/types/nestjs/index.d.ts",
+      "import": "./dist/esm/nestjs/index.js",
+      "require": "./dist/cjs/nestjs/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.es.md",
+    "CHANGELOG.md",
+    "CHANGELOG.es.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "co-company",
+    "utils",
+    "typescript",
+    "temporal",
+    "helpers",
+    "result",
+    "pipeline",
+    "pagination",
+    "crypto",
+    "ooxml",
+    "polling"
+  ],
+  "scripts": {
+    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build:esm": "tsc -p tsconfig.esm.json",
+    "build:cjs": "tsc -p tsconfig.cjs.json && node scripts/rename-cjs.mjs",
+    "build:types": "tsc -p tsconfig.types.json",
+    "build": "npm run clean && npm run build:esm && npm run build:cjs && npm run build:types",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check:policy": "node scripts/check-policy.mjs",
+    "test": "node --test tests/*.test.ts",
+    "test:integration": "node scripts/integration-smoke.mjs",
+    "version:bump": "node scripts/bump-version.mjs",
+    "changelog:update": "node scripts/update-changelog.mjs",
+    "prepublishOnly": "npm run check:policy && npm run typecheck && npm run build && npm test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@nestjs/common": ">=10.0.0 <12.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@nestjs/common": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": ">=26.0.0",
+    "typescript": ">=6.0.0"
+  }
+}
