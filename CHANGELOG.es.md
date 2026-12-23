@@ -6,6 +6,16 @@ Todas las publicaciones automáticas en npm y cambios de `@co-company/utils` se 
 
 <!-- releases -->
 
+## [v1.2.0] - 2026-12-23
+
+- **Paquete npm:** [`@co-company/utils@1.2.0`](https://www.npmjs.com/package/@co-company/utils/v/1.2.0)
+- **Publicado en (UTC):** `2026-12-23T19:29:18.848245117Z`
+- **Tipo de versión:** `minor` | **Pipeline:** GitHub Actions | **Commit:** `bd3ddc8`
+
+### Nuevas funcionalidades
+- feat: integration (`bd3ddc8`)
+- feat: integration (`f4025b21`)
+
 ## [Sin publicar]
 
 ### Arquitectura del paquete

@@ -1,6 +1,6 @@
 {
   "name": "@co-company/utils",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Centralized, zero-dependency TypeScript utilities, Temporal API helpers, structured errors, pipelines, parsers, and Node.js security helpers for C. O. Company.",
   "type": "module",
   "license": "MIT",

@@ -6,6 +6,16 @@ All automated npm releases and changes for `@co-company/utils` are recorded in t
 
 <!-- releases -->
 
+## [v1.2.0] - 2026-12-23
+
+- **npm package:** [`@co-company/utils@1.2.0`](https://www.npmjs.com/package/@co-company/utils/v/1.2.0)
+- **Published at (UTC):** `2026-12-23T19:29:18.848245117Z`
+- **Release type:** `minor` | **Pipeline:** GitHub Actions | **Commit:** `bd3ddc8`
+
+### Features
+- feat: integration (`bd3ddc8`)
+- feat: integration (`f4025b21`)
+
 ## [Unreleased]
 
 ### Package Architecture
