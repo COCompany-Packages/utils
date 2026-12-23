@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it } from "vitest";
 import { AppError } from "../dist/esm/errors/index.js";
 import { mapAppErrorToNestResponse, PaginationQueryPipe } from "../dist/esm/nestjs/index.js";
 import {

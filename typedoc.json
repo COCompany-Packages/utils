@@ -1,0 +1,16 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "src/index.ts",
+    "src/patterns/index.ts",
+    "src/temporal/index.ts",
+    "src/node/index.ts",
+    "src/webhooks/index.ts",
+    "src/oidc/index.ts"
+  ],
+  "out": "docs/api",
+  "tsconfig": "tsconfig.json",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "readme": "README.md"
+}

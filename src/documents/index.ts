@@ -391,7 +391,7 @@ function parseWorksheet(
             if (colIdx >= maxCols) continue;
 
             const cellType = cell.getAttribute("t") ?? "";
-            let value = "";
+            let value: string;
             if (cellType === "s") {
                 const vText = findDirectChildByLocalName(cell, "v")?.textContent ?? "";
                 const idx = Number.parseInt(vText, 10);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it } from "vitest";
 import {
     AppError,
     asOptionalString,
@@ -11,7 +11,7 @@ import {
     compose,
     err,
     escapeHtml,
-    flatMapResult,
+    flatMap,
     formatBytes,
     formatCentsAmount,
     formatDateTime,
@@ -32,7 +32,7 @@ import {
     isPlainObject,
     isUuid,
     isWithinInstantRange,
-    mapResult,
+    map,
     matchesSearch,
     ok,
     paginateArray,
@@ -58,8 +58,8 @@ describe("@co-company/utils — Errors, Result, Pipeline, Events & Stores", () =
         assert.equal(notFound.statusCode, 404);
 
         const r1 = ok(10);
-        const r2 = mapResult(r1, (v) => v * 2);
-        const r3 = flatMapResult(r2, (v) => (v > 15 ? ok(v + 1) : err(AppError.badRequest("small"))));
+        const r2 = map(r1, (v) => v * 2);
+        const r3 = flatMap(r2, (v) => (v > 15 ? ok(v + 1) : err(AppError.badRequest("small"))));
         assert.equal(isOk(r3), true);
         assert.equal(unwrapOr(r3, 0), 21);
 

@@ -1,6 +1,6 @@
 import type { AppError } from "../errors/index.js";
-import { ok, type Result } from "../result/index.js";
 import { generateUuid } from "../string/index.js";
+import { ok, type Result } from "./result.js";
 
 export interface PipelineContext {
     readonly correlationId: string;
@@ -20,6 +20,30 @@ export type ResultStage<TInput, TOutput, E = AppError> = (
     input: TInput,
     context: PipelineContext,
 ) => Promise<Result<TOutput, E>> | Result<TOutput, E>;
+
+export type PipelineStepStatus = "pending" | "running" | "completed" | "error" | "skipped";
+
+export interface NamedPipelineStage<TInput = unknown, TOutput = unknown> {
+    readonly id: string;
+    readonly label: string;
+    readonly description?: string | undefined;
+    readonly skip?: ((input: TInput, context: PipelineContext) => boolean) | undefined;
+    readonly run: Stage<TInput, TOutput>;
+}
+
+export interface PipelineStepSnapshot {
+    readonly id: string;
+    readonly label: string;
+    readonly description?: string | undefined;
+    readonly status: PipelineStepStatus;
+    readonly durationMs: number | null;
+    readonly error?: string | undefined;
+    readonly output?: unknown;
+}
+
+export interface PipelineExecutionHooks {
+    readonly onStepUpdate?: (snapshot: PipelineStepSnapshot, index: number) => void;
+}
 
 /**
  * Strongly-typed immutable sequential async/sync stage pipeline.
@@ -58,6 +82,94 @@ export class Pipeline<TInput, TOutput = TInput> {
         }
         return current as TOutput;
     }
+}
+
+/** Functional alias for creating a new typed `Pipeline`. */
+export function createPipeline<TInput>(): Pipeline<TInput, TInput> {
+    return Pipeline.create<TInput>();
+}
+
+/**
+ * Executes named pipeline stages sequentially while reporting real-time status,
+ * `Temporal`-based duration, skipped states, and errors via `hooks.onStepUpdate`.
+ */
+export async function executeObservablePipeline<TInput, TOutput = unknown>(
+    stages: readonly NamedPipelineStage<unknown, unknown>[],
+    input: TInput,
+    options?: {
+        readonly contextInit?: Partial<PipelineContext>;
+        readonly hooks?: PipelineExecutionHooks;
+        readonly startFromIndex?: number;
+    },
+): Promise<{
+    readonly ok: boolean;
+    readonly value?: TOutput;
+    readonly error?: unknown;
+    readonly failedIndex?: number;
+    readonly steps: readonly PipelineStepSnapshot[];
+}> {
+    const context: PipelineContext = {
+        correlationId: options?.contextInit?.correlationId ?? generateUuid(),
+        startedAtMs: options?.contextInit?.startedAtMs ?? Temporal.Now.instant().epochMilliseconds,
+        metadata: { ...(options?.contextInit?.metadata ?? {}) },
+    };
+
+    const startIdx = Math.max(0, options?.startFromIndex ?? 0);
+    const steps: PipelineStepSnapshot[] = stages.map((s) => ({
+        id: s.id,
+        label: s.label,
+        ...(s.description !== undefined ? { description: s.description } : {}),
+        status: "pending",
+        durationMs: null,
+    }));
+
+    let current: unknown = input;
+    for (let i = startIdx; i < stages.length; i += 1) {
+        const stage = stages[i]!;
+        if (stage.skip?.(current, context)) {
+            const skipped: PipelineStepSnapshot = {
+                ...steps[i]!,
+                status: "skipped",
+                durationMs: 0,
+            };
+            steps[i] = skipped;
+            options?.hooks?.onStepUpdate?.(skipped, i);
+            continue;
+        }
+
+        const stepStart = Temporal.Now.instant().epochMilliseconds;
+        const running: PipelineStepSnapshot = {
+            ...steps[i]!,
+            status: "running",
+            durationMs: 0,
+        };
+        steps[i] = running;
+        options?.hooks?.onStepUpdate?.(running, i);
+
+        try {
+            current = await stage.run(current, context);
+            const completed: PipelineStepSnapshot = {
+                ...steps[i]!,
+                status: "completed",
+                durationMs: Math.max(0, Temporal.Now.instant().epochMilliseconds - stepStart),
+                output: current,
+            };
+            steps[i] = completed;
+            options?.hooks?.onStepUpdate?.(completed, i);
+        } catch (error) {
+            const failed: PipelineStepSnapshot = {
+                ...steps[i]!,
+                status: "error",
+                durationMs: Math.max(0, Temporal.Now.instant().epochMilliseconds - stepStart),
+                error: error instanceof Error ? error.message : String(error),
+            };
+            steps[i] = failed;
+            options?.hooks?.onStepUpdate?.(failed, i);
+            return { ok: false, error, failedIndex: i, steps };
+        }
+    }
+
+    return { ok: true, value: current as TOutput, steps };
 }
 
 /**
@@ -104,13 +216,14 @@ export class ResultPipeline<TInput, TOutput = TInput, E = AppError> {
     }
 }
 
+export function createResultPipeline<TInput, E = AppError>(): ResultPipeline<TInput, TInput, E> {
+    return ResultPipeline.create<TInput, E>();
+}
+
 export type ParallelResults<T extends readonly Stage<never, unknown>[]> = {
     [K in keyof T]: StageOutput<T[K]>;
 };
 
-/**
- * Runs a tuple of stages concurrently preserving exact tuple return types.
- */
 export async function runParallel<TInput, const TStages extends readonly Stage<TInput, unknown>[]>(
     input: TInput,
     stages: TStages,
@@ -126,12 +239,8 @@ export async function runParallel<TInput, const TStages extends readonly Stage<T
 }
 
 export type Next = () => Promise<void>;
-
 export type Middleware<TCtx> = (ctx: TCtx, next: Next) => Promise<void> | void;
 
-/**
- * Koa-style onion middleware composer with double-`next()` guard.
- */
 export function compose<TCtx>(middlewares: readonly Middleware<TCtx>[]): Middleware<TCtx> {
     return async (ctx: TCtx, finalNext?: Next): Promise<void> => {
         let lastIndex = -1;

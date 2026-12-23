@@ -110,6 +110,103 @@ export function parseCsvSet(raw: string | undefined): ReadonlySet<string> {
     return new Set(items);
 }
 
+/**
+ * Extracts the normalized `scheme://host[:port]` origin from a URL string,
+ * or returns `null` when the input is empty or not a valid URL.
+ */
+export function toOrigin(raw: string | undefined | null): string | null {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+        return null;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.origin === "null" ? null : parsed.origin;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Returns `true` if a URL, origin, or host value points to a wildcard, loopback,
+ * local-only, or RFC 2606 reserved test domain (`localhost`, `127.0.0.1`, `::1`,
+ * `0.0.0.0`, `*.local`, `*.test`, `example.com`, `example.test`).
+ * Useful for fail-fast production environment validation.
+ */
+export function isLocalOrExampleHost(raw: string | undefined | null): boolean {
+    const trimmed = raw?.trim().toLowerCase();
+    if (!trimmed) {
+        return false;
+    }
+    if (trimmed === "*") {
+        return true;
+    }
+    let hostname = trimmed;
+    try {
+        if (trimmed.includes("://")) {
+            hostname = new URL(trimmed).hostname.toLowerCase();
+        } else {
+            hostname = trimmed.split("/")[0]?.split(":")[0] ?? trimmed;
+        }
+    } catch {
+        // Fallback to raw substring evaluation
+    }
+    hostname = hostname.replace(/^\[|\]$/g, "");
+    return (
+        hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname === "0.0.0.0" ||
+        hostname === "::1" ||
+        hostname.endsWith(".localhost") ||
+        hostname.endsWith(".local") ||
+        hostname.endsWith(".test") ||
+        hostname === "example.com" ||
+        hostname.endsWith(".example.com") ||
+        hostname === "example.org" ||
+        hostname === "example.net"
+    );
+}
+
+export interface DeriveOriginsOptions {
+    /** When `true`, preserves an explicit `"*"` wildcard entry (e.g. non-production environments). */
+    readonly allowWildcard?: boolean;
+}
+
+/**
+ * Derives a deduplicated list of HTTP origins from one or more service URLs plus an optional CSV list.
+ */
+export function deriveAllowedOrigins(
+    urls: readonly (string | undefined | null)[],
+    extraCsv?: string,
+    options: DeriveOriginsOptions = {},
+): string[] {
+    const allowWildcard = options.allowWildcard ?? false;
+    if (allowWildcard && extraCsv?.trim() === "*") {
+        return ["*"];
+    }
+
+    const derived = new Set<string>();
+    for (const url of urls) {
+        const origin = toOrigin(url);
+        if (origin) {
+            derived.add(origin);
+        }
+    }
+    for (const item of parseCsvSet(extraCsv)) {
+        if (item === "*") {
+            if (allowWildcard) {
+                return ["*"];
+            }
+            continue;
+        }
+        const origin = toOrigin(item) ?? item;
+        if (origin) {
+            derived.add(origin);
+        }
+    }
+    return Array.from(derived);
+}
+
 export interface ConfigStore<TKey extends string = string> {
     getEnv(key: TKey, fallback?: string): string;
     getObject<T extends object>(key: string, fallback: T): T;

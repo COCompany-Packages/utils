@@ -1,0 +1,128 @@
+import type { Unsubscribe } from "./observer.js";
+
+export interface StateTransitionConfig<TState extends string, TContext> {
+    readonly target: TState;
+    readonly guard?: (context: Readonly<TContext>) => boolean;
+    readonly action?: (context: TContext) => TContext | void;
+}
+
+export type TransitionTarget<TState extends string, TContext> =
+    | TState
+    | StateTransitionConfig<TState, TContext>;
+
+export interface StateMachineConfig<
+    TState extends string,
+    TEvent extends string,
+    TContext extends Record<string, unknown> = Record<string, unknown>,
+> {
+    readonly initial: TState;
+    readonly context?: TContext;
+    readonly transitions: Readonly<
+        Record<TState, Partial<Record<TEvent, TransitionTarget<TState, TContext>>>>
+    >;
+}
+
+export interface StateTransitionRecord<TState extends string, TEvent extends string> {
+    readonly from: TState;
+    readonly to: TState;
+    readonly event: TEvent;
+    readonly timestamp: Temporal.Instant;
+}
+
+export interface StateMachine<
+    TState extends string,
+    TEvent extends string,
+    TContext extends Record<string, unknown> = Record<string, unknown>,
+> {
+    readonly state: TState;
+    readonly context: Readonly<TContext>;
+    readonly history: readonly StateTransitionRecord<TState, TEvent>[];
+    can(event: TEvent): boolean;
+    send(event: TEvent): { readonly changed: boolean; readonly state: TState; readonly context: Readonly<TContext> };
+    subscribe(listener: (record: StateTransitionRecord<TState, TEvent>, context: Readonly<TContext>) => void): Unsubscribe;
+    reset(): void;
+}
+
+/**
+ * Strongly-typed functional Finite State Machine with guards, context actions,
+ * `Temporal.Instant` transition history, and subscriptions.
+ */
+export function createStateMachine<
+    TState extends string,
+    TEvent extends string,
+    TContext extends Record<string, unknown> = Record<string, unknown>,
+>(
+    config: StateMachineConfig<TState, TEvent, TContext>,
+): StateMachine<TState, TEvent, TContext> {
+    let currentState: TState = config.initial;
+    let currentContext: TContext = { ...(config.context ?? ({} as TContext)) };
+    const records: StateTransitionRecord<TState, TEvent>[] = [];
+    const listeners = new Set<
+        (record: StateTransitionRecord<TState, TEvent>, context: Readonly<TContext>) => void
+    >();
+
+    const resolveTransition = (event: TEvent): StateTransitionConfig<TState, TContext> | null => {
+        const stateMap = config.transitions[currentState];
+        const raw = stateMap?.[event];
+        if (!raw) {
+            return null;
+        }
+        return typeof raw === "string"
+            ? { target: raw as TState }
+            : (raw as StateTransitionConfig<TState, TContext>);
+    };
+
+    return {
+        get state(): TState {
+            return currentState;
+        },
+        get context(): Readonly<TContext> {
+            return currentContext;
+        },
+        get history(): readonly StateTransitionRecord<TState, TEvent>[] {
+            return records;
+        },
+        can(event: TEvent): boolean {
+            const transition = resolveTransition(event);
+            if (!transition) return false;
+            return transition.guard ? transition.guard(currentContext) : true;
+        },
+        send(event: TEvent) {
+            const transition = resolveTransition(event);
+            if (!transition || (transition.guard && !transition.guard(currentContext))) {
+                return { changed: false, state: currentState, context: currentContext };
+            }
+            const from = currentState;
+            const to = transition.target;
+            if (transition.action) {
+                const nextCtx = transition.action({ ...currentContext });
+                if (nextCtx !== undefined) {
+                    currentContext = nextCtx;
+                }
+            }
+            currentState = to;
+            const record: StateTransitionRecord<TState, TEvent> = {
+                from,
+                to,
+                event,
+                timestamp: Temporal.Now.instant(),
+            };
+            records.push(record);
+            for (const listener of Array.from(listeners)) {
+                listener(record, currentContext);
+            }
+            return { changed: true, state: currentState, context: currentContext };
+        },
+        subscribe(listener): Unsubscribe {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        reset(): void {
+            currentState = config.initial;
+            currentContext = { ...(config.context ?? ({} as TContext)) };
+            records.length = 0;
+        },
+    };
+}

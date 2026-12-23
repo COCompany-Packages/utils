@@ -12,13 +12,23 @@ const tmp = mkdtempSync(join(tmpdir(), 'co-utils-integration-'));
 try {
   // 1. Verify dual ESM + CJS dist exports directly
   const esmRoot = await import(pathToFileURL(resolve(ROOT, 'dist/esm/index.js')).href);
+  const esmPatterns = await import(pathToFileURL(resolve(ROOT, 'dist/esm/patterns/index.js')).href);
   const esmTemporal = await import(pathToFileURL(resolve(ROOT, 'dist/esm/temporal/index.js')).href);
   const esmNode = await import(pathToFileURL(resolve(ROOT, 'dist/esm/node/index.js')).href);
+  const esmWebhooks = await import(pathToFileURL(resolve(ROOT, 'dist/esm/webhooks/index.js')).href);
+  const esmOidc = await import(pathToFileURL(resolve(ROOT, 'dist/esm/oidc/index.js')).href);
   const esmNest = await import(pathToFileURL(resolve(ROOT, 'dist/esm/nestjs/index.js')).href);
 
   assert.equal(typeof esmRoot.slugify, 'function');
+  assert.equal(typeof esmPatterns.createStateMachine, 'function');
+  assert.equal(typeof esmPatterns.match, 'function');
+  assert.equal(typeof esmPatterns.retry, 'function');
+  assert.equal(typeof esmRoot.paginateWithCursor, 'function');
+  assert.equal(typeof esmRoot.deriveAllowedOrigins, 'function');
   assert.equal(typeof esmTemporal.nowInstant, 'function');
   assert.equal(typeof esmNode.timingSafeStringEqual, 'function');
+  assert.equal(typeof esmWebhooks.signWebhookPayload, 'function');
+  assert.equal(typeof esmOidc.JwksIdTokenVerifier, 'function');
   assert.equal(typeof esmNest.mapAppErrorToNestResponse, 'function');
 
   const instant = esmTemporal.nowInstant();

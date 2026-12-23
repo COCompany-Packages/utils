@@ -36,20 +36,10 @@
       "import": "./dist/esm/errors/index.js",
       "require": "./dist/cjs/errors/index.cjs"
     },
-    "./result": {
-      "types": "./dist/types/result/index.d.ts",
-      "import": "./dist/esm/result/index.js",
-      "require": "./dist/cjs/result/index.cjs"
-    },
-    "./pipeline": {
-      "types": "./dist/types/pipeline/index.d.ts",
-      "import": "./dist/esm/pipeline/index.js",
-      "require": "./dist/cjs/pipeline/index.cjs"
-    },
-    "./decorators": {
-      "types": "./dist/types/decorators/index.d.ts",
-      "import": "./dist/esm/decorators/index.js",
-      "require": "./dist/cjs/decorators/index.cjs"
+    "./patterns": {
+      "types": "./dist/types/patterns/index.d.ts",
+      "import": "./dist/esm/patterns/index.js",
+      "require": "./dist/cjs/patterns/index.cjs"
     },
     "./string": {
       "types": "./dist/types/string/index.d.ts",
@@ -101,11 +91,6 @@
       "import": "./dist/esm/documents/index.js",
       "require": "./dist/cjs/documents/index.cjs"
     },
-    "./events": {
-      "types": "./dist/types/events/index.d.ts",
-      "import": "./dist/esm/events/index.js",
-      "require": "./dist/cjs/events/index.cjs"
-    },
     "./browser": {
       "types": "./dist/types/browser/index.d.ts",
       "import": "./dist/esm/browser/index.js",
@@ -121,6 +106,16 @@
       "import": "./dist/esm/node/index.js",
       "require": "./dist/cjs/node/index.cjs"
     },
+    "./webhooks": {
+      "types": "./dist/types/webhooks/index.d.ts",
+      "import": "./dist/esm/webhooks/index.js",
+      "require": "./dist/cjs/webhooks/index.cjs"
+    },
+    "./oidc": {
+      "types": "./dist/types/oidc/index.d.ts",
+      "import": "./dist/esm/oidc/index.js",
+      "require": "./dist/cjs/oidc/index.cjs"
+    },
     "./nestjs": {
       "types": "./dist/types/nestjs/index.d.ts",
       "import": "./dist/esm/nestjs/index.js",
@@ -129,6 +124,8 @@
   },
   "files": [
     "dist",
+    "src/patterns/README.md",
+    "src/patterns/README.es.md",
     "README.md",
     "README.es.md",
     "CHANGELOG.md",
@@ -155,27 +152,42 @@
     "build:types": "tsc -p tsconfig.types.json",
     "build": "npm run clean && npm run build:esm && npm run build:cjs && npm run build:types",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src tests",
     "check:policy": "node scripts/check-policy.mjs",
-    "test": "node --test tests/*.test.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:integration": "node scripts/integration-smoke.mjs",
+    "docs:api": "typedoc --options typedoc.json",
     "version:bump": "node scripts/bump-version.mjs",
     "changelog:update": "node scripts/update-changelog.mjs",
-    "prepublishOnly": "npm run check:policy && npm run typecheck && npm run build && npm test"
+    "prepublishOnly": "npm run check:policy && npm run typecheck && npm run lint && npm run build && npm test"
   },
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {},
   "peerDependencies": {
+    "@angular/core": ">=22.0.0 <24.0.0",
+    "@co-company/logger": "latest",
     "@nestjs/common": ">=10.0.0 <12.0.0"
   },
   "peerDependenciesMeta": {
+    "@angular/core": {
+      "optional": true
+    },
+    "@co-company/logger": {
+      "optional": true
+    },
     "@nestjs/common": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": ">=26.0.0",
-    "typescript": ">=6.0.0"
+    "eslint": "^10.17.0",
+    "typedoc": "^0.28.20",
+    "typescript": ">=6.0.0",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   }
 }

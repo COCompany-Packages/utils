@@ -481,3 +481,6 @@ export function installBigIntJsonSerializer(): void {
         };
     }
 }
+
+export * from "./webhooks.js";
+export * from "./jwks.js";
