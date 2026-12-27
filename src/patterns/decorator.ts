@@ -28,9 +28,76 @@ export function withBeforeAfter<TArgs extends readonly unknown[], TResult>(hooks
         };
 }
 
+const refIds = new WeakMap<object, number>();
+let nextRefId = 1;
+
+function getObjectRefId(obj: object): number {
+    let id = refIds.get(obj);
+    if (id === undefined) {
+        id = nextRefId;
+        nextRefId += 1;
+        refIds.set(obj, id);
+    }
+    return id;
+}
+
+function serializeMemoArg(value: unknown, seen: WeakSet<object>): string {
+    if (value === undefined) return "u:";
+    if (value === null) return "null:";
+    switch (typeof value) {
+        case "number":
+            if (Number.isNaN(value)) return "n:NaN";
+            if (Object.is(value, -0)) return "n:-0";
+            if (value === Infinity) return "n:Inf";
+            if (value === -Infinity) return "n:-Inf";
+            return `n:${value}`;
+        case "bigint":
+            return `bi:${value.toString()}`;
+        case "boolean":
+            return `b:${value}`;
+        case "string":
+            return `s:${JSON.stringify(value)}`;
+        case "symbol":
+            return `sym:${String(value)}`;
+        case "function":
+            return `fn:${getObjectRefId(value)}`;
+        case "object": {
+            if (seen.has(value)) {
+                return `cyc:${getObjectRefId(value)}`;
+            }
+            seen.add(value);
+            try {
+                if (Array.isArray(value)) {
+                    return `a:[${value.map((item) => serializeMemoArg(item, seen)).join(",")}]`;
+                }
+                const toJson = (value as { toJSON?: unknown }).toJSON;
+                if (typeof toJson === "function") {
+                    return `j:${serializeMemoArg(toJson.call(value), seen)}`;
+                }
+                const proto = Object.getPrototypeOf(value) as unknown;
+                if (proto !== Object.prototype && proto !== null) {
+                    return `obj:${getObjectRefId(value)}`;
+                }
+                const record = value as Record<string, unknown>;
+                const keys = Object.keys(record).sort();
+                return `o:{${keys.map((k) => `${JSON.stringify(k)}:${serializeMemoArg(record[k], seen)}`).join(",")}}`;
+            } finally {
+                seen.delete(value);
+            }
+        }
+        default:
+            return `other:${String(value)}`;
+    }
+}
+
+function defaultMemoKey(args: readonly unknown[]): string {
+    const seen = new WeakSet<object>();
+    return args.map((arg) => serializeMemoArg(arg, seen)).join("|");
+}
+
 /** Memoizes a pure function using an optional custom cache key serializer. */
 export function withMemoize<TArgs extends readonly unknown[], TResult>(
-    keyOf: (...args: TArgs) => string = (...args) => JSON.stringify(args),
+    keyOf: (...args: TArgs) => string = (...args) => defaultMemoKey(args),
 ): FunctionDecorator<TArgs, TResult> {
     return (fn) => {
         const cache = new Map<string, TResult>();
@@ -53,16 +120,24 @@ export function withTiming<TArgs extends readonly unknown[], TResult>(
     return (fn) =>
         (...args: TArgs): TResult => {
             const start = Temporal.Now.instant().epochNanoseconds;
-            const result = fn(...args);
-            if (result instanceof Promise) {
-                return result.finally(() => {
-                    const elapsed = Number(Temporal.Now.instant().epochNanoseconds - start) / 1_000_000;
-                    onMeasured(elapsed, ...args);
-                }) as TResult;
+            const measure = (): void => {
+                const elapsed =
+                    Number(Temporal.Now.instant().epochNanoseconds - start) / 1_000_000;
+                onMeasured(elapsed, ...args);
+            };
+            let isAsync = false;
+            try {
+                const result = fn(...args);
+                if (result instanceof Promise) {
+                    isAsync = true;
+                    return result.finally(measure) as TResult;
+                }
+                return result;
+            } finally {
+                if (!isAsync) {
+                    measure();
+                }
             }
-            const elapsed = Number(Temporal.Now.instant().epochNanoseconds - start) / 1_000_000;
-            onMeasured(elapsed, ...args);
-            return result;
         };
 }
 

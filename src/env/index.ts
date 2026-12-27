@@ -129,8 +129,9 @@ export function toOrigin(raw: string | undefined | null): string | null {
 
 /**
  * Returns `true` if a URL, origin, or host value points to a wildcard, loopback,
- * local-only, or RFC 2606 reserved test domain (`localhost`, `127.0.0.1`, `::1`,
- * `0.0.0.0`, `*.local`, `*.test`, `example.com`, `example.test`).
+ * local-only, or RFC 2606 reserved test domain (`localhost`, `127.0.0.0/8`, `::1`,
+ * `::ffff:127.0.0.0/8`, `0.0.0.0`, `*.local`, `*.test`, `example.com`, `example.org`,
+ * `example.net`, and subdomains).
  * Useful for fail-fast production environment validation.
  */
 export function isLocalOrExampleHost(raw: string | undefined | null): boolean {
@@ -141,29 +142,60 @@ export function isLocalOrExampleHost(raw: string | undefined | null): boolean {
     if (trimmed === "*") {
         return true;
     }
-    let hostname = trimmed;
-    try {
-        if (trimmed.includes("://")) {
+    let hostname: string;
+    if (trimmed.includes("://")) {
+        try {
             hostname = new URL(trimmed).hostname.toLowerCase();
-        } else {
-            hostname = trimmed.split("/")[0]?.split(":")[0] ?? trimmed;
+        } catch {
+            hostname = trimmed;
         }
-    } catch {
-        // Fallback to raw substring evaluation
+    } else {
+        const hostPart = trimmed.split("/", 1)[0] ?? trimmed;
+        if (hostPart.startsWith("[")) {
+            const closeIdx = hostPart.indexOf("]");
+            hostname = closeIdx > 0 ? hostPart.slice(1, closeIdx) : hostPart.slice(1);
+        } else {
+            const colonCount = (hostPart.match(/:/g) ?? []).length;
+            hostname = colonCount === 1 ? (hostPart.split(":", 1)[0] ?? hostPart) : hostPart;
+        }
     }
-    hostname = hostname.replace(/^\[|\]$/g, "");
+    hostname = hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+
+    const isIpv4Loopback = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+    if (isIpv4Loopback) {
+        const octets = isIpv4Loopback.slice(1).map(Number);
+        if (octets.every((o) => o >= 0 && o <= 255)) {
+            return true;
+        }
+    }
+    const isIpv4MappedLoopback =
+        /^::ffff:127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+    if (isIpv4MappedLoopback) {
+        const octets = isIpv4MappedLoopback.slice(1).map(Number);
+        if (octets.every((o) => o >= 0 && o <= 255)) {
+            return true;
+        }
+    }
+    // WHATWG URL normalizes ::ffff:127.x.y.z into hex form ::ffff:7fxx:yyzz
+    if (/^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(hostname)) {
+        return true;
+    }
+
     return (
         hostname === "localhost" ||
-        hostname === "127.0.0.1" ||
         hostname === "0.0.0.0" ||
         hostname === "::1" ||
+        hostname === "::" ||
+        hostname === "0:0:0:0:0:0:0:1" ||
         hostname.endsWith(".localhost") ||
         hostname.endsWith(".local") ||
         hostname.endsWith(".test") ||
         hostname === "example.com" ||
         hostname.endsWith(".example.com") ||
         hostname === "example.org" ||
-        hostname === "example.net"
+        hostname.endsWith(".example.org") ||
+        hostname === "example.net" ||
+        hostname.endsWith(".example.net")
     );
 }
 
@@ -199,7 +231,7 @@ export function deriveAllowedOrigins(
             }
             continue;
         }
-        const origin = toOrigin(item) ?? item;
+        const origin = toOrigin(item);
         if (origin) {
             derived.add(origin);
         }

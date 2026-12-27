@@ -121,22 +121,36 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
     const writer = stream.writable.getWriter();
     const copy = new Uint8Array(compressed.byteLength);
     copy.set(compressed);
-    void writer.write(copy).then(() => writer.close());
+    const writePromise = (async (): Promise<void> => {
+        try {
+            await writer.write(copy);
+            await writer.close();
+        } catch {
+            // Errors are surfaced by reader.read() or silenced after cancellation.
+        }
+    })();
 
     const reader = stream.readable.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
-    for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) {
-            total += value.byteLength;
-            if (total > MAX_ENTRY_UNCOMPRESSED_BYTES) {
-                throw new Error("Decompressed document exceeds maximum safe size limit.");
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) {
+                total += value.byteLength;
+                if (total > MAX_ENTRY_UNCOMPRESSED_BYTES) {
+                    await reader.cancel().catch(() => undefined);
+                    throw new Error("Decompressed document exceeds maximum safe size limit.");
+                }
+                chunks.push(value);
             }
-            chunks.push(value);
         }
+    } finally {
+        await reader.cancel().catch(() => undefined);
+        await writePromise;
     }
+
     const out = new Uint8Array(total);
     let offset = 0;
     for (const chunk of chunks) {
@@ -219,7 +233,40 @@ function parseXmlDocument(xmlText: string): Document {
     if (typeof DOMParser === "undefined") {
         throw new Error("DOMParser is not available in this runtime environment.");
     }
-    return new DOMParser().parseFromString(xmlText, "application/xml");
+    const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+    if (
+        doc.getElementsByTagName("parsererror").length > 0 ||
+        doc.documentElement?.localName === "parsererror"
+    ) {
+        throw new Error("Malformed XML content in document archive.");
+    }
+    return doc;
+}
+
+function isWordFormattingEnabled(rPr: Element | null, localName: string): boolean {
+    if (!rPr) return false;
+    const el = findDirectChildByLocalName(rPr, localName);
+    if (!el) return false;
+    const rawVal = el.getAttribute("w:val") ?? el.getAttribute("val");
+    if (rawVal === null || rawVal.trim() === "") return true;
+    const normalized = rawVal.trim().toLowerCase();
+    return normalized !== "0" && normalized !== "false" && normalized !== "none" && normalized !== "off";
+}
+
+function resolveZipRelativePath(baseDir: string, target: string): string {
+    const raw = target.trim().replace(/\\/g, "/");
+    const isAbsolute = raw.startsWith("/");
+    const parts = (isAbsolute ? raw : `${baseDir}/${raw}`).split("/");
+    const resolved: string[] = [];
+    for (const part of parts) {
+        if (!part || part === ".") continue;
+        if (part === "..") {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
+    }
+    return resolved.join("/");
 }
 
 function findDirectChildByLocalName(parent: Element, localName: string): Element | null {
@@ -252,9 +299,9 @@ function extractParagraphRuns(pEl: Element): DocxTextRun[] {
         if (child.localName !== "r") continue;
 
         const rPr = findDirectChildByLocalName(child, "rPr");
-        const bold = !!(rPr && findDirectChildByLocalName(rPr, "b"));
-        const italic = !!(rPr && findDirectChildByLocalName(rPr, "i"));
-        const underline = !!(rPr && findDirectChildByLocalName(rPr, "u"));
+        const bold = isWordFormattingEnabled(rPr, "b");
+        const italic = isWordFormattingEnabled(rPr, "i");
+        const underline = isWordFormattingEnabled(rPr, "u");
 
         let text = "";
         for (let j = 0; j < child.children.length; j += 1) {
@@ -462,11 +509,7 @@ export async function parseXlsxArrayBuffer(
             const id = rel?.getAttribute("Id");
             const target = rel?.getAttribute("Target");
             if (id && target) {
-                const normalized = target.replace(/^\/+/, "");
-                relTargetById.set(
-                    id,
-                    normalized.startsWith("xl/") ? normalized : `xl/${normalized}`,
-                );
+                relTargetById.set(id, resolveZipRelativePath("xl", target));
             }
         }
     }
@@ -528,8 +571,9 @@ export function parseCsvText(
 ): ParsedSpreadsheet {
     const maxRows = options.maxRows ?? DEFAULT_MAX_SHEET_ROWS;
     const maxCols = options.maxCols ?? DEFAULT_MAX_SHEET_COLS;
+    const cleanText = text.startsWith("\uFEFF") ? text.slice(1) : text;
 
-    const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+    const firstLine = cleanText.split(/\r?\n/, 1)[0] ?? "";
     const delimiter = firstLine.includes("\t")
         ? "\t"
         : (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0)
@@ -541,10 +585,10 @@ export function parseCsvText(
     let cell = "";
     let inQuotes = false;
 
-    for (let i = 0; i < text.length; i += 1) {
-        const ch = text[i];
+    for (let i = 0; i < cleanText.length; i += 1) {
+        const ch = cleanText[i];
         if (inQuotes) {
-            if (ch === '"' && text[i + 1] === '"') {
+            if (ch === '"' && cleanText[i + 1] === '"') {
                 cell += '"';
                 i += 1;
             } else if (ch === '"') {
@@ -561,7 +605,7 @@ export function parseCsvText(
             row.push(cell);
             cell = "";
         } else if (ch === "\r" || ch === "\n") {
-            if (ch === "\r" && text[i + 1] === "\n") i += 1;
+            if (ch === "\r" && cleanText[i + 1] === "\n") i += 1;
             row.push(cell);
             if (row.some((v) => v.length > 0)) {
                 rows.push(row);
@@ -574,12 +618,21 @@ export function parseCsvText(
     }
     if (cell.length > 0 || row.length > 0) {
         row.push(cell);
-        rows.push(row);
+        if (row.some((v) => v.length > 0)) {
+            rows.push(row);
+        }
     }
 
     const totalRows = rows.length;
     const sliced = rows.slice(0, maxRows);
-    const colCount = Math.min(maxCols, Math.max(1, ...sliced.map((r) => r.length)));
+    let maxRowLen = 1;
+    for (let i = 0; i < sliced.length; i += 1) {
+        const len = sliced[i]!.length;
+        if (len > maxRowLen) {
+            maxRowLen = len;
+        }
+    }
+    const colCount = Math.min(maxCols, maxRowLen);
     const columns = Array.from({ length: colCount }, (_, i) => excelColumnLetter(i));
     const normalized = sliced.map((r) => Array.from({ length: colCount }, (_, i) => r[i] ?? ""));
 

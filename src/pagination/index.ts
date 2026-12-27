@@ -1,3 +1,10 @@
+import {
+    compareCodeUnits,
+    decodeBase64UrlUtf8,
+    encodeBase64UrlUtf8,
+    toFiniteNonNegativeInt,
+    toFinitePositiveInt,
+} from "../internal/index.js";
 import { parsePositiveInt } from "../number/index.js";
 import { toInstant } from "../temporal/index.js";
 
@@ -66,15 +73,17 @@ export function parsePaginationQuery(
 }
 
 export function buildPaginationMeta(total: number, page: number, limit: number): PaginationMeta {
-    const safeTotal = Math.max(0, total);
-    const totalPages = safeTotal === 0 ? 0 : Math.ceil(safeTotal / limit);
+    const safeTotal = toFiniteNonNegativeInt(total, 0);
+    const safeLimit = toFinitePositiveInt(limit, 1);
+    const safePage = toFinitePositiveInt(page, 1);
+    const totalPages = safeTotal === 0 ? 0 : Math.ceil(safeTotal / safeLimit);
     return {
         total: safeTotal,
-        page,
-        limit,
+        page: safePage,
+        limit: safeLimit,
         totalPages,
-        hasNext: page < totalPages,
-        hasPrev: page > 1 && totalPages > 0,
+        hasNext: safePage < totalPages,
+        hasPrev: safePage > 1 && totalPages > 0,
     };
 }
 
@@ -82,10 +91,12 @@ export function paginateArray<T>(
     items: readonly T[],
     pagination: PaginationParams,
 ): PaginatedResult<T> {
-    const slice = items.slice(pagination.offset, pagination.offset + pagination.limit);
+    const safeOffset = toFiniteNonNegativeInt(pagination.offset, 0);
+    const safeLimit = toFinitePositiveInt(pagination.limit, 1);
+    const slice = items.slice(safeOffset, safeOffset + safeLimit);
     return {
         items: slice,
-        pagination: buildPaginationMeta(items.length, pagination.page, pagination.limit),
+        pagination: buildPaginationMeta(items.length, pagination.page, safeLimit),
     };
 }
 
@@ -108,37 +119,12 @@ export function matchesSearch(
     });
 }
 
-function encodeBase64UrlIso(value: string): string {
-    if (typeof Buffer !== "undefined") {
-        return Buffer.from(value, "utf8").toString("base64url");
-    }
-    const bytes = new TextEncoder().encode(value);
-    let binary = "";
-    for (const byte of bytes) {
-        binary += String.fromCharCode(byte);
-    }
-    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function decodeBase64UrlIso(value: string): string {
-    if (typeof Buffer !== "undefined") {
-        return Buffer.from(value, "base64url").toString("utf8");
-    }
-    const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-    return new TextDecoder().decode(bytes);
-}
-
 /**
  * Encodes an opaque base64url cursor from a `Temporal.Instant` (or ISO string) and record ID.
  */
 export function encodeCursor(timestamp: Temporal.Instant | string, id: string): string {
     const instant = typeof timestamp === "string" ? toInstant(timestamp) : timestamp;
-    return encodeBase64UrlIso(JSON.stringify({ ts: instant.toString(), id }));
+    return encodeBase64UrlUtf8(JSON.stringify({ ts: instant.toString(), id }));
 }
 
 /**
@@ -149,7 +135,7 @@ export function decodeCursor(cursor: string | undefined | null): CursorPayload |
         return null;
     }
     try {
-        const parsed: unknown = JSON.parse(decodeBase64UrlIso(cursor.trim()));
+        const parsed: unknown = JSON.parse(decodeBase64UrlUtf8(cursor.trim()));
         if (
             typeof parsed === "object" &&
             parsed !== null &&
@@ -170,25 +156,25 @@ export function decodeCursor(cursor: string | undefined | null): CursorPayload |
 
 /**
  * Performs deterministic cursor-based pagination with optional `updatedSince` incremental filtering
- * and ascending/descending ordering using `Temporal.Instant` precision.
+ * and ascending/descending ordering using `Temporal.Instant` nanosecond precision.
  */
 export function paginateWithCursor<T>(
     items: readonly T[],
     options: CursorPaginationOptions<T>,
 ): CursorPaginationResult<T> {
     const order: SortOrder = options.order ?? "desc";
-    const defaultLimit = options.defaultLimit ?? 25;
-    const maxLimit = options.maxLimit ?? 200;
-    const limit = Math.min(Math.max(1, options.limit ?? defaultLimit), maxLimit);
-    const updatedSinceMs =
+    const defaultLimit = toFinitePositiveInt(options.defaultLimit, 25);
+    const maxLimit = toFinitePositiveInt(options.maxLimit, 200);
+    const requestedLimit = toFinitePositiveInt(options.limit, defaultLimit);
+    const limit = Math.min(requestedLimit, maxLimit);
+    const updatedSinceInstant =
         options.updatedSince !== undefined
-            ? (typeof options.updatedSince === "string"
-                  ? toInstant(options.updatedSince)
-                  : options.updatedSince
-              ).epochMilliseconds
+            ? typeof options.updatedSince === "string"
+                ? toInstant(options.updatedSince)
+                : options.updatedSince
             : null;
     const decodedCursor = decodeCursor(options.cursor);
-    const cursorMs = decodedCursor ? toInstant(decodedCursor.ts).epochMilliseconds : null;
+    const cursorInstant = decodedCursor ? toInstant(decodedCursor.ts) : null;
 
     const prepared = items
         .map((item) => {
@@ -197,34 +183,35 @@ export function paginateWithCursor<T>(
             return {
                 item,
                 instant,
-                tsMs: instant.epochMilliseconds,
                 id: options.getId(item),
             };
         })
-        .filter((entry) => updatedSinceMs === null || entry.tsMs >= updatedSinceMs)
+        .filter(
+            (entry) =>
+                updatedSinceInstant === null ||
+                Temporal.Instant.compare(entry.instant, updatedSinceInstant) >= 0,
+        )
         .sort((a, b) => {
-            const cmp = a.tsMs !== b.tsMs ? a.tsMs - b.tsMs : a.id.localeCompare(b.id);
+            const tsCmp = Temporal.Instant.compare(a.instant, b.instant);
+            const cmp = tsCmp !== 0 ? tsCmp : compareCodeUnits(a.id, b.id);
             return order === "asc" ? cmp : -cmp;
         });
 
     const total = prepared.length;
     const afterCursor =
-        decodedCursor && cursorMs !== null
+        decodedCursor && cursorInstant !== null
             ? prepared.filter((entry) => {
+                  const tsCmp = Temporal.Instant.compare(entry.instant, cursorInstant);
+                  const idCmp = compareCodeUnits(entry.id, decodedCursor.id);
                   if (order === "asc") {
-                      return (
-                          entry.tsMs > cursorMs ||
-                          (entry.tsMs === cursorMs && entry.id.localeCompare(decodedCursor.id) > 0)
-                      );
+                      return tsCmp > 0 || (tsCmp === 0 && idCmp > 0);
                   }
-                  return (
-                      entry.tsMs < cursorMs ||
-                      (entry.tsMs === cursorMs && entry.id.localeCompare(decodedCursor.id) < 0)
-                  );
+                  return tsCmp < 0 || (tsCmp === 0 && idCmp < 0);
               })
             : prepared;
 
     const hasNext = afterCursor.length > limit;
+    const hasPrev = decodedCursor !== null && afterCursor.length < prepared.length;
     const pageEntries = afterCursor.slice(0, limit);
     const lastEntry = pageEntries[pageEntries.length - 1];
     const nextCursor = hasNext && lastEntry ? encodeCursor(lastEntry.instant, lastEntry.id) : null;
@@ -237,7 +224,7 @@ export function paginateWithCursor<T>(
             limit,
             totalPages: total === 0 ? 0 : Math.ceil(total / limit),
             hasNext,
-            hasPrev: Boolean(decodedCursor),
+            hasPrev,
             nextCursor,
         },
     };

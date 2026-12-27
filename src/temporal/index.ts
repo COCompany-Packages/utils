@@ -235,11 +235,39 @@ export function formatLocalTimeOnly(
  * Formats a duration (in seconds or `Temporal.Duration`) into `MM:SS` or `HH:MM:SS`.
  */
 export function formatDuration(input: number | Temporal.Duration | null | undefined): string {
-    let totalSeconds: number;
     if (input === null || input === undefined) {
         return "00:00";
     }
+    let totalSeconds: number;
     if (input instanceof Temporal.Duration) {
+        if (input.sign < 0) {
+            return "00:00";
+        }
+        if (input.years !== 0 || input.months !== 0 || input.weeks !== 0) {
+            const parts: string[] = [];
+            if (input.years > 0) parts.push(`${input.years}y`);
+            if (input.months > 0) parts.push(`${input.months}mo`);
+            if (input.weeks > 0) parts.push(`${input.weeks}w`);
+            if (input.days > 0) parts.push(`${input.days}d`);
+            const subDay = Temporal.Duration.from({
+                hours: input.hours,
+                minutes: input.minutes,
+                seconds: input.seconds,
+                milliseconds: input.milliseconds,
+                microseconds: input.microseconds,
+                nanoseconds: input.nanoseconds,
+            });
+            const subDaySec = Math.floor(subDay.total({ unit: "seconds" }));
+            if (subDaySec > 0 || parts.length === 0) {
+                const hrs = Math.floor(subDaySec / 3600);
+                const mins = Math.floor((subDaySec % 3600) / 60);
+                const secs = subDaySec % 60;
+                parts.push(
+                    hrs > 0 ? `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}` : `${pad2(mins)}:${pad2(secs)}`,
+                );
+            }
+            return parts.join(" ");
+        }
         totalSeconds = Math.floor(input.total({ unit: "seconds" }));
     } else {
         if (!Number.isFinite(input) || input < 0) {
@@ -274,7 +302,9 @@ export function formatDateTime(
     }
     const includeTime = options.includeTime ?? true;
     const locale = options.locale ?? "en-US";
-    const timeZone = options.timeZone ?? Temporal.Now.timeZoneId();
+    const timeZone =
+        options.timeZone ??
+        (value instanceof Temporal.ZonedDateTime ? value.timeZoneId : Temporal.Now.timeZoneId());
 
     try {
         if (value instanceof Temporal.PlainDate) {

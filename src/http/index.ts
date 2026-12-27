@@ -1,3 +1,4 @@
+import { decodeBase64Utf8, toFiniteNonNegative, toFiniteNonNegativeInt } from "../internal/index.js";
 import { asOptionalString } from "../string/index.js";
 
 const BEARER_RE = /^Bearer\s+(.+)$/i;
@@ -29,11 +30,7 @@ export function parseBasicAuth(authHeader: string | undefined | null): BasicAuth
         return undefined;
     }
     try {
-        const b64 = match[1].trim();
-        const decoded =
-            typeof Buffer !== "undefined"
-                ? Buffer.from(b64, "base64").toString("utf8")
-                : atob(b64);
+        const decoded = decodeBase64Utf8(match[1].trim());
         const colonIdx = decoded.indexOf(":");
         if (colonIdx === -1) {
             return undefined;
@@ -111,11 +108,30 @@ export interface HeaderReadableRequest {
     header?(name: string): string | undefined;
 }
 
+function lookupHeaderInsensitive(
+    headers: Readonly<Record<string, string | string[] | undefined>> | undefined,
+    name: string,
+): string | string[] | undefined {
+    if (!headers) {
+        return undefined;
+    }
+    const lower = name.toLowerCase();
+    if (Object.hasOwn(headers, lower)) {
+        return headers[lower];
+    }
+    for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === lower) {
+            return headers[key];
+        }
+    }
+    return undefined;
+}
+
 function readHeaderValue(req: HeaderReadableRequest, name: string): string | undefined {
     if (typeof req.header === "function") {
         return asOptionalString(req.header(name));
     }
-    const raw = req.headers?.[name.toLowerCase()];
+    const raw = lookupHeaderInsensitive(req.headers, name);
     if (typeof raw === "string") {
         return asOptionalString(raw);
     }
@@ -164,26 +180,38 @@ export async function fetchWithRetry(
     init: RequestInit = {},
     options: FetchWithRetryOptions = {},
 ): Promise<Response> {
-    const timeoutMs = options.timeoutMs ?? 5000;
-    const maxRetries = Math.max(0, options.maxRetries ?? 1);
-    const retryDelayMs = Math.max(0, options.retryDelayMs ?? 150);
+    const rawTimeout = options.timeoutMs;
+    const timeoutMs =
+        rawTimeout !== undefined && Number.isFinite(rawTimeout) && rawTimeout > 0
+            ? rawTimeout
+            : 5000;
+    const maxRetries = toFiniteNonNegativeInt(options.maxRetries, 1);
+    const retryDelayMs = toFiniteNonNegative(options.retryDelayMs, 150);
     const fetchImpl = options.fetchImpl ?? fetch;
 
     let lastError: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         try {
-            const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
+            const timeoutSignal = AbortSignal.timeout(timeoutMs);
+            const signal = init.signal
+                ? AbortSignal.any([init.signal, timeoutSignal])
+                : timeoutSignal;
             const response = await fetchImpl(url, { ...init, signal });
             if (
                 attempt < maxRetries &&
+                !init.signal?.aborted &&
                 options.shouldRetryResponse &&
                 options.shouldRetryResponse(response)
             ) {
+                await response.body?.cancel().catch(() => undefined);
                 await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
                 continue;
             }
             return response;
         } catch (error) {
+            if (init.signal?.aborted) {
+                throw error;
+            }
             lastError = error;
             if (attempt < maxRetries) {
                 await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));

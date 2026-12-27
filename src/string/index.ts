@@ -1,3 +1,5 @@
+import { toFiniteNonNegativeInt } from "../internal/index.js";
+
 export const UUID_REGEX =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,17 +42,24 @@ export function toTitleCase(text: string): string {
     if (!text) {
         return "";
     }
-    return text.toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase());
+    return text
+        .toLocaleLowerCase()
+        .replace(
+            /(^|[^\p{L}\p{N}'’])(\p{L})/gu,
+            (_, prefix: string, char: string) => prefix + char.toLocaleUpperCase(),
+        );
 }
 
 export function slugify(input: string, maxLength = 80): string {
+    const limit = toFiniteNonNegativeInt(maxLength, 80);
     return input
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
-        .slice(0, maxLength);
+        .slice(0, limit)
+        .replace(/-+$/g, "");
 }
 
 export function escapeHtml(input: string): string {

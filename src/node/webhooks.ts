@@ -47,13 +47,23 @@ export function signWebhookPayload(
 export function verifyWebhookSignature(
     input: VerifyWebhookSignatureInput,
 ): WebhookVerificationResult {
-    const ts = Number.parseInt(input.timestampHeader, 10);
-    if (!Number.isFinite(ts) || ts <= 0) {
+    const trimmedTimestamp = input.timestampHeader.trim();
+    if (!/^\d+$/.test(trimmedTimestamp)) {
+        return { valid: false, reason: "Invalid timestamp header" };
+    }
+    const ts = Number(trimmedTimestamp);
+    if (!Number.isSafeInteger(ts) || ts <= 0) {
         return { valid: false, reason: "Invalid timestamp header" };
     }
     const nowSec =
         input.nowSeconds ?? Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
+    if (!Number.isFinite(nowSec)) {
+        return { valid: false, reason: "Invalid reference timestamp" };
+    }
     const tolerance = input.toleranceSeconds ?? 300;
+    if (!Number.isFinite(tolerance) || tolerance < 0) {
+        return { valid: false, reason: "Invalid anti-replay tolerance" };
+    }
     if (Math.abs(nowSec - ts) > tolerance) {
         return { valid: false, reason: "Webhook timestamp outside allowed anti-replay window" };
     }

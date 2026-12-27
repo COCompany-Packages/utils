@@ -14,7 +14,8 @@ if (typeof globalThis.Temporal === 'undefined') {
 }
 
 // 2. Scan src/ and tests/ for forbidden legacy Date APIs
-const FORBIDDEN_DATE = /\b(?:new\s+Date|Date\.(?:now|parse|UTC)|instanceof\s+Date)\b|\.(?:toISOString|getTime)\(\)|:\s*Date\b/;
+const FORBIDDEN_DATE =
+  /\b(?:new\s+Date|globalThis\.Date|Date\.(?:now|parse|UTC)|Reflect\.construct\s*\(\s*Date|instanceof\s+Date|as\s+Date)\b|\bDate\s*\(|<\s*Date\s*>|\.(?:toISOString|getTime)\(\)|:\s*Date\b/;
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;

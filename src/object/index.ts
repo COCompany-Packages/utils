@@ -35,22 +35,45 @@ export function parseJsonRecord(value: unknown): Record<string, unknown> {
  * Deterministic JSON canonicalizer (keys sorted lexicographically at every depth),
  * suitable for request fingerprinting and idempotency hashing.
  */
-export function stableSerialize(value: unknown): string {
+function serializeValue(value: unknown, seen: WeakSet<object>): string | undefined {
+    if (typeof value === "bigint") {
+        return JSON.stringify(value.toString());
+    }
     if (value === null || typeof value !== "object") {
         return JSON.stringify(value);
     }
-    if (Array.isArray(value)) {
-        return `[${value.map((item) => stableSerialize(item)).join(",")}]`;
+    if (seen.has(value)) {
+        throw new TypeError("Converting circular structure to JSON");
     }
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    const entries: string[] = [];
-    for (const key of keys) {
-        const entryValue = record[key];
-        if (entryValue === undefined) {
-            continue;
+    seen.add(value);
+    try {
+        const toJson = (value as { toJSON?: unknown }).toJSON;
+        if (typeof toJson === "function") {
+            return serializeValue(toJson.call(value), seen);
         }
-        entries.push(`${JSON.stringify(key)}:${stableSerialize(entryValue)}`);
+        if (Array.isArray(value)) {
+            const items = value.map((item) => {
+                const serialized = serializeValue(item, seen);
+                return serialized === undefined ? "null" : serialized;
+            });
+            return `[${items.join(",")}]`;
+        }
+        const record = value as Record<string, unknown>;
+        const keys = Object.keys(record).sort();
+        const entries: string[] = [];
+        for (const key of keys) {
+            const serialized = serializeValue(record[key], seen);
+            if (serialized === undefined) {
+                continue;
+            }
+            entries.push(`${JSON.stringify(key)}:${serialized}`);
+        }
+        return `{${entries.join(",")}}`;
+    } finally {
+        seen.delete(value);
     }
-    return `{${entries.join(",")}}`;
+}
+
+export function stableSerialize(value: unknown): string {
+    return serializeValue(value, new WeakSet<object>()) as string;
 }

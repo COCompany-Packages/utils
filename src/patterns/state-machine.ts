@@ -62,8 +62,14 @@ export function createStateMachine<
     >();
 
     const resolveTransition = (event: TEvent): StateTransitionConfig<TState, TContext> | null => {
+        if (!Object.hasOwn(config.transitions, currentState)) {
+            return null;
+        }
         const stateMap = config.transitions[currentState];
-        const raw = stateMap?.[event];
+        if (!stateMap || !Object.hasOwn(stateMap, event)) {
+            return null;
+        }
+        const raw = stateMap[event];
         if (!raw) {
             return null;
         }

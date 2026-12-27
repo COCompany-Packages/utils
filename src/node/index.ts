@@ -12,7 +12,9 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, extname, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { toFiniteNonNegative } from "../internal/index.js";
 import type { IFileStorage, SaveFileInput, StoredFileResult } from "../types/index.js";
+import { decodeBase64UrlJsonObject, splitJwtSegments } from "./jwt-shared.js";
 
 const scryptAsync = promisify(scryptCallback);
 
@@ -113,6 +115,7 @@ export interface JwtPayload {
     readonly iss?: string;
     readonly aud?: string | readonly string[];
     readonly exp?: number;
+    readonly nbf?: number;
     readonly iat?: number;
     readonly [key: string]: unknown;
 }
@@ -140,18 +143,11 @@ export function signJwtHs256(payload: JwtPayload, secret: string): string {
 }
 
 export function decodeJwtPayload(token: string): JwtPayload | null {
-    const parts = token.split(".");
-    if (parts.length !== 3 || !parts[1]) {
+    const parts = splitJwtSegments(token);
+    if (!parts) {
         return null;
     }
-    try {
-        const parsed: unknown = JSON.parse(base64UrlDecode(parts[1]));
-        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-            ? (parsed as JwtPayload)
-            : null;
-    } catch {
-        return null;
-    }
+    return decodeBase64UrlJsonObject<JwtPayload>(parts[1]);
 }
 
 export function decodeJwtExp(token: string): number | null {
@@ -160,12 +156,19 @@ export function decodeJwtExp(token: string): number | null {
 }
 
 export function isJwtExpired(token: string, skewSeconds = 30): boolean {
-    const exp = decodeJwtExp(token);
-    if (exp === null) {
+    const payload = decodeJwtPayload(token);
+    if (payload === null) {
+        return true;
+    }
+    if (payload.exp === undefined) {
         return false;
     }
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+        return true;
+    }
+    const skew = toFiniteNonNegative(skewSeconds, 30);
     const nowSeconds = Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
-    return exp <= nowSeconds + skewSeconds;
+    return payload.exp <= nowSeconds + skew;
 }
 
 export function verifyJwtHs256(
@@ -173,25 +176,13 @@ export function verifyJwtHs256(
     secret: string,
     options: VerifyJwtOptions = {},
 ): JwtPayload | null {
-    const parts = token.split(".");
-    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    const parts = splitJwtSegments(token);
+    if (!parts) {
         return null;
     }
     const [headerPart, payloadPart, signaturePart] = parts;
 
-    let header: { alg?: unknown };
-    let payload: JwtPayload;
-    try {
-        header = JSON.parse(base64UrlDecode(headerPart)) as { alg?: unknown };
-        payload = JSON.parse(base64UrlDecode(payloadPart)) as JwtPayload;
-    } catch {
-        return null;
-    }
-
-    if (header.alg !== "HS256" || typeof payload !== "object" || payload === null) {
-        return null;
-    }
-
+    // Verify HMAC signature before JSON.parse on untrusted header/payload segments.
     const expectedSig = createHmac("sha256", secret)
         .update(`${headerPart}.${payloadPart}`)
         .digest("base64url");
@@ -199,10 +190,29 @@ export function verifyJwtHs256(
         return null;
     }
 
-    const skew = options.clockSkewSeconds ?? 0;
-    const nowSeconds = Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
-    if (typeof payload.exp === "number" && payload.exp + skew <= nowSeconds) {
+    const header = decodeBase64UrlJsonObject<{ alg?: unknown }>(headerPart);
+    const payload = decodeBase64UrlJsonObject<JwtPayload>(payloadPart);
+    if (!header || !payload || header.alg !== "HS256") {
         return null;
+    }
+
+    const skew = toFiniteNonNegative(options.clockSkewSeconds, 0);
+    const nowSeconds = Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
+    if (payload.exp !== undefined) {
+        if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+            return null;
+        }
+        if (payload.exp + skew <= nowSeconds) {
+            return null;
+        }
+    }
+    if (payload.nbf !== undefined) {
+        if (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf)) {
+            return null;
+        }
+        if (nowSeconds + skew < payload.nbf) {
+            return null;
+        }
     }
 
     if (options.issuer !== undefined && payload.iss !== options.issuer) {
@@ -329,6 +339,39 @@ export interface FileStorageOptions<TCategory extends string = string> {
     readonly publicCategories?: ReadonlySet<TCategory>;
 }
 
+function hasUnsafePathSegments(value: string): boolean {
+    if (!value || value.includes("\0") || value.includes("\\")) {
+        return true;
+    }
+    if (value.startsWith("/") || value.endsWith("/")) {
+        return true;
+    }
+    const segments = value.split("/");
+    return segments.some((seg) => seg === "" || seg === "." || seg === "..");
+}
+
+function isSafeStorageKey(storageKey: string): boolean {
+    return !hasUnsafePathSegments(storageKey);
+}
+
+function sanitizeFileExtension(originalName: string): string {
+    const rawExt = extname(originalName).toLowerCase().replace(/[^a-z0-9.]/g, "").replace(/^\.+/, "");
+    const clean = rawExt.replace(/\.+/g, ".");
+    return clean ? `.${clean}` : "";
+}
+
+function createValidatedStorageKey(category: string, originalName: string): string {
+    if (hasUnsafePathSegments(category)) {
+        throw new Error(`Invalid storage category: "${category}"`);
+    }
+    const ext = sanitizeFileExtension(originalName);
+    const storageKey = `${category}/${randomUUID()}${ext}`;
+    if (!isSafeStorageKey(storageKey)) {
+        throw new Error(`Invalid storage key: "${storageKey}"`);
+    }
+    return storageKey;
+}
+
 function buildPublicUrl<TCategory extends string>(
     storageKey: string,
     category: TCategory,
@@ -343,13 +386,23 @@ function buildPublicUrl<TCategory extends string>(
 }
 
 function extractKeyFromUrl(url: string, publicPrefix = "/uploads/public"): string | null {
-    const normalizedPrefix = `${publicPrefix.replace(/\/+$/, "")}/`;
-    const idx = url.indexOf(normalizedPrefix);
-    if (idx === -1) {
+    const cleanPrefix = publicPrefix.replace(/\/+$/, "");
+    const normalizedPrefix = `${cleanPrefix.startsWith("/") ? cleanPrefix : `/${cleanPrefix}`}/`;
+    let pathname: string;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+        try {
+            pathname = new URL(url).pathname;
+        } catch {
+            return null;
+        }
+    } else {
+        pathname = url.split("#", 1)[0]?.split("?", 1)[0] ?? "";
+    }
+    if (!pathname.startsWith(normalizedPrefix)) {
         return null;
     }
-    const key = url.slice(idx + normalizedPrefix.length).split("?")[0]?.trim();
-    return key && key.length > 0 ? key : null;
+    const key = pathname.slice(normalizedPrefix.length).trim();
+    return key.length > 0 && isSafeStorageKey(key) ? key : null;
 }
 
 export class InMemoryFileStorage<TCategory extends string = string>
@@ -363,8 +416,7 @@ export class InMemoryFileStorage<TCategory extends string = string>
     }
 
     async save(input: SaveFileInput<TCategory>): Promise<StoredFileResult> {
-        const ext = extname(input.originalName).toLowerCase() || "";
-        const storageKey = `${input.category}/${randomUUID()}${ext}`;
+        const storageKey = createValidatedStorageKey(input.category, input.originalName);
         const buf = Buffer.from(input.buffer);
         this.files.set(storageKey, buf);
         return {
@@ -376,15 +428,18 @@ export class InMemoryFileStorage<TCategory extends string = string>
     }
 
     async read(storageKey: string): Promise<Uint8Array | null> {
+        if (!isSafeStorageKey(storageKey)) return null;
         const found = this.files.get(storageKey);
         return found ? Buffer.from(found) : null;
     }
 
     async exists(storageKey: string): Promise<boolean> {
+        if (!isSafeStorageKey(storageKey)) return false;
         return this.files.has(storageKey);
     }
 
     async delete(storageKey: string): Promise<boolean> {
+        if (!isSafeStorageKey(storageKey)) return false;
         return this.files.delete(storageKey);
     }
 
@@ -414,8 +469,7 @@ export class LocalFileStorage<TCategory extends string = string>
     }
 
     async save(input: SaveFileInput<TCategory>): Promise<StoredFileResult> {
-        const ext = extname(input.originalName).toLowerCase().replace(/[^a-z0-9.]/g, "");
-        const storageKey = `${input.category}/${randomUUID()}${ext}`;
+        const storageKey = createValidatedStorageKey(input.category, input.originalName);
         const fullPath = resolveSafeSubpath(this.baseDir, storageKey);
         if (!fullPath) {
             throw new Error(`Invalid storage key: "${storageKey}"`);

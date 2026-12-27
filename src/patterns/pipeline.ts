@@ -1,4 +1,5 @@
 import type { AppError } from "../errors/index.js";
+import { toFiniteNonNegativeInt } from "../internal/index.js";
 import { generateUuid } from "../string/index.js";
 import { ok, type Result } from "./result.js";
 
@@ -114,7 +115,7 @@ export async function executeObservablePipeline<TInput, TOutput = unknown>(
         metadata: { ...(options?.contextInit?.metadata ?? {}) },
     };
 
-    const startIdx = Math.max(0, options?.startFromIndex ?? 0);
+    const startIdx = toFiniteNonNegativeInt(options?.startFromIndex, 0);
     const steps: PipelineStepSnapshot[] = stages.map((s) => ({
         id: s.id,
         label: s.label,

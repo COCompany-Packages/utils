@@ -39,6 +39,8 @@ export class AdaptivePoller {
     private active = false;
     private destroyed = false;
     private inFlight = false;
+    private activeTickGen: number | null = null;
+    private generation = 0;
     private rerunRequested = false;
     private consecutiveErrors = 0;
     private listeningVisibility = false;
@@ -50,7 +52,7 @@ export class AdaptivePoller {
             this.onNextDelayChange?.(null);
             return;
         }
-        void this.runTick();
+        this.triggerNow();
     };
 
     constructor(options: AdaptivePollerOptions) {
@@ -71,18 +73,24 @@ export class AdaptivePoller {
 
     start(immediate = true, initialState: Exclude<PollOutcome, "stop"> = "waiting"): void {
         if (this.destroyed) return;
+        this.generation += 1;
         this.active = true;
+        this.rerunRequested = false;
         this.consecutiveErrors = 0;
+        this.clearTimer();
         this.attachVisibilityListener();
 
         if (this.isHidden()) {
-            this.clearTimer();
             this.onNextDelayChange?.(null);
             return;
         }
 
         if (immediate) {
-            void this.runTick();
+            if (this.inFlight) {
+                this.rerunRequested = true;
+            } else {
+                void this.runTick();
+            }
         } else {
             const delay =
                 initialState === "active" || initialState === "live"
@@ -123,6 +131,7 @@ export class AdaptivePoller {
     }
 
     stop(): void {
+        this.generation += 1;
         this.active = false;
         this.rerunRequested = false;
         this.consecutiveErrors = 0;
@@ -140,13 +149,15 @@ export class AdaptivePoller {
         if (!this.active || this.destroyed || this.isHidden()) return;
         if (this.inFlight) return;
 
+        const gen = this.generation;
         this.clearTimer();
         this.inFlight = true;
+        this.activeTickGen = gen;
         this.rerunRequested = false;
 
         try {
             const outcome = await this.onTick();
-            if (!this.active || this.destroyed) return;
+            if (gen !== this.generation || !this.active || this.destroyed) return;
 
             this.consecutiveErrors = 0;
 
@@ -160,25 +171,39 @@ export class AdaptivePoller {
                 return;
             }
 
+            if (this.rerunRequested) {
+                return;
+            }
+
             const nextDelay =
                 outcome === "active" || outcome === "live"
                     ? this.activeIntervalMs
                     : this.waitingIntervalMs;
             this.schedule(nextDelay);
         } catch {
-            if (!this.active || this.destroyed) return;
+            if (gen !== this.generation || !this.active || this.destroyed) return;
 
             this.consecutiveErrors += 1;
+            if (this.rerunRequested || this.isHidden()) {
+                return;
+            }
             const backoffMs = Math.min(
                 this.maxBackoffMs,
                 this.errorBaseIntervalMs * Math.pow(2, this.consecutiveErrors - 1),
             );
-            if (!this.isHidden()) {
-                this.schedule(backoffMs);
-            }
+            this.schedule(backoffMs);
         } finally {
-            this.inFlight = false;
-            if (this.rerunRequested && this.active && !this.destroyed && !this.isHidden()) {
+            if (this.activeTickGen === gen) {
+                this.inFlight = false;
+                this.activeTickGen = null;
+            }
+            if (
+                this.rerunRequested &&
+                !this.inFlight &&
+                this.active &&
+                !this.destroyed &&
+                !this.isHidden()
+            ) {
                 this.rerunRequested = false;
                 void this.runTick();
             }

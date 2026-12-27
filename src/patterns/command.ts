@@ -42,21 +42,30 @@ export function createCommandInvoker(
             return result;
         },
         async undo(): Promise<boolean> {
-            const cmd = undoStack.pop();
+            const cmd = undoStack[undoStack.length - 1];
             if (!cmd || typeof cmd.undo !== "function") {
                 return false;
             }
             await cmd.undo();
-            redoStack.push(cmd);
+            if (undoStack[undoStack.length - 1] === cmd) {
+                undoStack.pop();
+                redoStack.push(cmd);
+            }
             return true;
         },
         async redo(): Promise<boolean> {
-            const cmd = redoStack.pop();
+            const cmd = redoStack[redoStack.length - 1];
             if (!cmd) {
                 return false;
             }
             await cmd.execute();
-            undoStack.push(cmd);
+            if (redoStack[redoStack.length - 1] === cmd) {
+                redoStack.pop();
+                undoStack.push(cmd);
+                if (undoStack.length > maxHistory) {
+                    undoStack.shift();
+                }
+            }
             return true;
         },
         get canUndo(): boolean {

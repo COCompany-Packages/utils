@@ -25,6 +25,28 @@ export function createEventEmitter<TEvents extends EventMap>(
     options: CreateEventEmitterOptions = {},
 ): TypedEventEmitter<TEvents> {
     const registry = new Map<keyof TEvents, Set<TypedEventListener<unknown>>>();
+    const onceWrappers = new Map<
+        keyof TEvents,
+        Map<TypedEventListener<unknown>, Set<TypedEventListener<unknown>>>
+    >();
+
+    const removeOnceMapping = (
+        event: keyof TEvents,
+        original: TypedEventListener<unknown>,
+        wrapped: TypedEventListener<unknown>,
+    ): void => {
+        const byOriginal = onceWrappers.get(event);
+        if (!byOriginal) return;
+        const set = byOriginal.get(original);
+        if (!set) return;
+        set.delete(wrapped);
+        if (set.size === 0) {
+            byOriginal.delete(original);
+        }
+        if (byOriginal.size === 0) {
+            onceWrappers.delete(event);
+        }
+    };
 
     const emitter: TypedEventEmitter<TEvents> = {
         on<K extends keyof TEvents>(
@@ -43,17 +65,43 @@ export function createEventEmitter<TEvents extends EventMap>(
             event: K,
             listener: TypedEventListener<TEvents[K]>,
         ): Unsubscribe {
+            const original = listener as TypedEventListener<unknown>;
             const wrapped: TypedEventListener<TEvents[K]> = (payload) => {
                 emitter.off(event, wrapped);
+                removeOnceMapping(event, original, wrapped as TypedEventListener<unknown>);
                 return listener(payload);
             };
+            let byOriginal = onceWrappers.get(event);
+            if (!byOriginal) {
+                byOriginal = new Map();
+                onceWrappers.set(event, byOriginal);
+            }
+            let set = byOriginal.get(original);
+            if (!set) {
+                set = new Set();
+                byOriginal.set(original, set);
+            }
+            set.add(wrapped as TypedEventListener<unknown>);
             return emitter.on(event, wrapped);
         },
         off<K extends keyof TEvents>(event: K, listener: TypedEventListener<TEvents[K]>): void {
             const listeners = registry.get(event);
-            if (!listeners) return;
-            listeners.delete(listener as TypedEventListener<unknown>);
-            if (listeners.size === 0) {
+            const target = listener as TypedEventListener<unknown>;
+            if (listeners) {
+                listeners.delete(target);
+            }
+            const byOriginal = onceWrappers.get(event);
+            const mapped = byOriginal?.get(target);
+            if (mapped) {
+                for (const wrapped of mapped) {
+                    listeners?.delete(wrapped);
+                }
+                byOriginal?.delete(target);
+                if (byOriginal && byOriginal.size === 0) {
+                    onceWrappers.delete(event);
+                }
+            }
+            if (listeners && listeners.size === 0) {
                 registry.delete(event);
             }
         },
@@ -62,7 +110,16 @@ export function createEventEmitter<TEvents extends EventMap>(
             if (!listeners) return;
             for (const listener of Array.from(listeners)) {
                 try {
-                    void listener(payload);
+                    const result = listener(payload);
+                    if (
+                        result !== null &&
+                        typeof result === "object" &&
+                        typeof (result as PromiseLike<unknown>).then === "function"
+                    ) {
+                        Promise.resolve(result).catch((error) => {
+                            options.onError?.(error, String(event));
+                        });
+                    }
                 } catch (error) {
                     options.onError?.(error, String(event));
                 }
@@ -86,6 +143,7 @@ export function createEventEmitter<TEvents extends EventMap>(
         },
         clear(): void {
             registry.clear();
+            onceWrappers.clear();
         },
     };
 

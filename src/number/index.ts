@@ -1,4 +1,5 @@
 import { AppError } from "../errors/index.js";
+import { toFiniteNonNegativeInt } from "../internal/index.js";
 
 export function clamp(value: number, min: number, max: number): number {
     if (min > max) {
@@ -12,16 +13,19 @@ export function formatBytes(bytes: number | null | undefined, decimals = 1): str
         return "0 B";
     }
     const units = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
-    const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    const exponent = clamp(Math.floor(Math.log(bytes) / Math.log(1024)), 0, units.length - 1);
     const value = bytes / Math.pow(1024, exponent);
-    return `${value.toFixed(exponent === 0 ? 0 : decimals)} ${units[exponent]}`;
+    const safeDecimals = toFiniteNonNegativeInt(decimals, 1);
+    const precision = exponent === 0 && Number.isInteger(value) ? 0 : safeDecimals;
+    return `${value.toFixed(precision)} ${units[exponent]}`;
 }
 
 export function formatCentsAmount(
     cents: number,
     options: { readonly currency?: string; readonly locale?: string } = {},
 ): string {
-    const amount = cents / 100;
+    const safeCents = Number.isFinite(cents) ? cents : 0;
+    const amount = safeCents / 100;
     const locale = options.locale ?? "en-US";
     const currency = options.currency ?? "USD";
     return new Intl.NumberFormat(locale, {

@@ -1,5 +1,7 @@
 import { createPublicKey, verify as cryptoVerify, type JsonWebKeyInput, type KeyObject } from "node:crypto";
 import { AppError } from "../errors/index.js";
+import { toFiniteNonNegative, toFinitePositiveInt } from "../internal/index.js";
+import { decodeBase64UrlJsonObject, splitJwtSegments } from "./jwt-shared.js";
 
 export const ALLOWED_ASYMMETRIC_ALGS = ["RS256", "ES256", "PS256"] as const;
 export type AllowedAsymmetricAlg = (typeof ALLOWED_ASYMMETRIC_ALGS)[number];
@@ -43,17 +45,17 @@ export interface JwksVerifierOptions {
     readonly allowedAlgs?: readonly AllowedAsymmetricAlg[] | undefined;
     readonly clockSkewSeconds?: number | undefined;
     readonly cacheTtlSeconds?: number | undefined;
+    /** Minimum cooldown between forced JWKS refreshes on unknown `kid` (seconds). Default: 30. */
+    readonly minRefreshIntervalSeconds?: number | undefined;
+    /** Maximum number of distinct JWKS URIs kept in the instance cache. Default: 64. */
+    readonly maxCacheEntries?: number | undefined;
     readonly fetchImpl?: typeof fetch | undefined;
 }
 
 interface CachedJwks {
     readonly keys: readonly JwkKey[];
     readonly expiresAtMs: number;
-}
-
-function decodeBase64UrlJson<T>(segment: string): T {
-    const raw = Buffer.from(segment, "base64url").toString("utf8");
-    return JSON.parse(raw) as T;
+    readonly lastForcedRefreshAtMs: number;
 }
 
 function verifyAsymmetricSignature(
@@ -95,81 +97,150 @@ function verifyAsymmetricSignature(
  *
  * - Strictly enforces asymmetric algorithms (`RS256`, `ES256`, `PS256`); rejects `HS256`/`none`.
  * - Supports multiple issuers simultaneously for zero-downtime key/issuer rotation.
- * - Caches JWKS responses per `jwksUri` and automatically refreshes once on unknown `kid`.
+ * - Caches JWKS responses per `jwksUri` in a bounded instance cache with in-flight deduplication
+ *   and cooldown-protected refresh on unknown `kid`.
  */
 export class JwksIdTokenVerifier {
-    private static readonly cache = new Map<string, CachedJwks>();
+    private static clearGeneration = 0;
+
+    private readonly cache = new Map<string, CachedJwks>();
+    private readonly inFlight = new Map<string, Promise<readonly JwkKey[]>>();
+    private seenClearGeneration = JwksIdTokenVerifier.clearGeneration;
     private readonly fetchFn: typeof fetch;
     private readonly allowedAlgs: readonly AllowedAsymmetricAlg[];
     private readonly clockSkewSeconds: number;
     private readonly cacheTtlSeconds: number;
+    private readonly minRefreshIntervalMs: number;
+    private readonly maxCacheEntries: number;
 
     constructor(private readonly options: JwksVerifierOptions) {
         this.fetchFn = options.fetchImpl ?? globalThis.fetch;
         this.allowedAlgs = options.allowedAlgs ?? ["RS256", "ES256"];
-        this.clockSkewSeconds = options.clockSkewSeconds ?? 60;
-        this.cacheTtlSeconds = options.cacheTtlSeconds ?? 300;
+        this.clockSkewSeconds = toFiniteNonNegative(options.clockSkewSeconds, 60);
+        this.cacheTtlSeconds = toFiniteNonNegative(options.cacheTtlSeconds, 300);
+        this.minRefreshIntervalMs =
+            toFiniteNonNegative(options.minRefreshIntervalSeconds, 30) * 1000;
+        this.maxCacheEntries = toFinitePositiveInt(options.maxCacheEntries, 64);
     }
 
     static clearCache(): void {
-        JwksIdTokenVerifier.cache.clear();
+        JwksIdTokenVerifier.clearGeneration += 1;
+    }
+
+    clearCache(): void {
+        this.cache.clear();
+        this.inFlight.clear();
+    }
+
+    private syncClearGeneration(): void {
+        if (this.seenClearGeneration !== JwksIdTokenVerifier.clearGeneration) {
+            this.seenClearGeneration = JwksIdTokenVerifier.clearGeneration;
+            this.cache.clear();
+            this.inFlight.clear();
+        }
+    }
+
+    private setCachedJwks(jwksUri: string, entry: CachedJwks): void {
+        if (this.cache.has(jwksUri)) {
+            this.cache.delete(jwksUri);
+        } else if (this.cache.size >= this.maxCacheEntries) {
+            const oldestKey = this.cache.keys().next().value;
+            if (oldestKey !== undefined) {
+                this.cache.delete(oldestKey);
+            }
+        }
+        this.cache.set(jwksUri, entry);
     }
 
     private async loadJwks(jwksUri: string, forceRefresh = false): Promise<readonly JwkKey[]> {
+        this.syncClearGeneration();
         const nowMs = Temporal.Now.instant().epochMilliseconds;
-        const cached = JwksIdTokenVerifier.cache.get(jwksUri);
+        const cached = this.cache.get(jwksUri);
         if (!forceRefresh && cached && cached.expiresAtMs > nowMs) {
             return cached.keys;
         }
 
-        const res = await this.fetchFn(jwksUri, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            signal: AbortSignal.timeout(8_000),
-        });
-        if (!res.ok) {
-            throw AppError.unauthorized(`Failed to fetch JWKS from ${jwksUri} (HTTP ${res.status})`);
+        const existingInFlight = this.inFlight.get(jwksUri);
+        if (existingInFlight) {
+            return existingInFlight;
         }
-        const body = (await res.json()) as { keys?: unknown };
-        if (!Array.isArray(body.keys)) {
-            throw AppError.unauthorized("Invalid JWKS response payload");
+
+        const fetchPromise = (async (): Promise<readonly JwkKey[]> => {
+            const res = await this.fetchFn(jwksUri, {
+                method: "GET",
+                headers: { Accept: "application/json" },
+                signal: AbortSignal.timeout(8_000),
+            });
+            if (!res.ok) {
+                throw AppError.unauthorized(`Failed to fetch JWKS from ${jwksUri} (HTTP ${res.status})`);
+            }
+            const body = (await res.json()) as { keys?: unknown };
+            if (!Array.isArray(body.keys)) {
+                throw AppError.unauthorized("Invalid JWKS response payload");
+            }
+            const keys = body.keys.filter(
+                (k): k is JwkKey => typeof k === "object" && k !== null && typeof (k as JwkKey).kty === "string",
+            );
+            const completedAtMs = Temporal.Now.instant().epochMilliseconds;
+            this.setCachedJwks(jwksUri, {
+                keys,
+                expiresAtMs: completedAtMs + this.cacheTtlSeconds * 1000,
+                lastForcedRefreshAtMs: forceRefresh ? completedAtMs : 0,
+            });
+            return keys;
+        })();
+
+        this.inFlight.set(jwksUri, fetchPromise);
+        try {
+            return await fetchPromise;
+        } finally {
+            if (this.inFlight.get(jwksUri) === fetchPromise) {
+                this.inFlight.delete(jwksUri);
+            }
         }
-        const keys = body.keys.filter(
-            (k): k is JwkKey => typeof k === "object" && k !== null && typeof (k as JwkKey).kty === "string",
-        );
-        JwksIdTokenVerifier.cache.set(jwksUri, {
-            keys,
-            expiresAtMs: nowMs + this.cacheTtlSeconds * 1000,
-        });
-        return keys;
     }
 
     private findMatchingKeys(keys: readonly JwkKey[], kid: string | undefined, alg: AllowedAsymmetricAlg): JwkKey[] {
         const expectedKty = alg === "ES256" ? "EC" : "RSA";
         return keys.filter((k) => {
             if (k.kty !== expectedKty) return false;
-            if (k.use && k.use !== "sig") return false;
-            if (kid && k.kid && k.kid !== kid) return false;
+            if (k.use !== undefined && k.use !== "sig") return false;
+            if (k.alg !== undefined && k.alg !== alg) return false;
+            if (alg === "ES256" && k.crv !== "P-256") return false;
+            if (kid !== undefined && k.kid !== undefined && k.kid !== kid) return false;
             return true;
         });
+    }
+
+    private shouldForceRefresh(
+        jwksUri: string,
+        keys: readonly JwkKey[],
+        kid: string | undefined,
+    ): boolean {
+        if (kid !== undefined && keys.some((k) => k.kid === kid)) {
+            return false;
+        }
+        const cached = this.cache.get(jwksUri);
+        if (!cached) {
+            return true;
+        }
+        const nowMs = Temporal.Now.instant().epochMilliseconds;
+        return nowMs - cached.lastForcedRefreshAtMs >= this.minRefreshIntervalMs;
     }
 
     async verifyIdToken(
         idToken: string,
         opts?: { readonly expectedNonce?: string | undefined },
     ): Promise<{ readonly claims: VerifiedOidcClaims; readonly issuerConfig: OidcIssuerConfig }> {
-        const parts = idToken.trim().split(".");
-        if (parts.length !== 3) {
+        const parts = splitJwtSegments(idToken.trim());
+        if (!parts) {
             throw AppError.unauthorized("Malformed OIDC ID token");
         }
-        const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
+        const [headerB64, payloadB64, sigB64] = parts;
 
-        let header: { alg?: unknown; kid?: unknown };
-        let claims: VerifiedOidcClaims;
-        try {
-            header = decodeBase64UrlJson<{ alg?: unknown; kid?: unknown }>(headerB64);
-            claims = decodeBase64UrlJson<VerifiedOidcClaims>(payloadB64);
-        } catch {
+        const header = decodeBase64UrlJsonObject<{ alg?: unknown; kid?: unknown }>(headerB64);
+        const claims = decodeBase64UrlJsonObject<VerifiedOidcClaims>(payloadB64);
+        if (!header || !claims) {
             throw AppError.unauthorized("Unable to decode OIDC ID token segments");
         }
 
@@ -203,13 +274,22 @@ export class JwksIdTokenVerifier {
         }
 
         const nowSec = Math.floor(Temporal.Now.instant().epochMilliseconds / 1000);
-        if (typeof claims.exp !== "number" || nowSec > claims.exp + this.clockSkewSeconds) {
+        if (
+            typeof claims.exp !== "number" ||
+            !Number.isFinite(claims.exp) ||
+            nowSec > claims.exp + this.clockSkewSeconds
+        ) {
             throw AppError.unauthorized("OIDC token has expired");
         }
-        if (typeof claims.nbf === "number" && nowSec + this.clockSkewSeconds < claims.nbf) {
-            throw AppError.unauthorized("OIDC token is not yet valid");
+        if (claims.nbf !== undefined) {
+            if (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf)) {
+                throw AppError.unauthorized("OIDC token has invalid nbf claim");
+            }
+            if (nowSec + this.clockSkewSeconds < claims.nbf) {
+                throw AppError.unauthorized("OIDC token is not yet valid");
+            }
         }
-        if (opts?.expectedNonce && claims.nonce !== opts.expectedNonce) {
+        if (opts?.expectedNonce !== undefined && claims.nonce !== opts.expectedNonce) {
             throw AppError.unauthorized("OIDC token nonce mismatch");
         }
 
@@ -217,8 +297,7 @@ export class JwksIdTokenVerifier {
         const signingInput = `${headerB64}.${payloadB64}`;
         const signature = Buffer.from(sigB64, "base64url");
 
-        const tryVerify = async (forceRefresh: boolean): Promise<boolean> => {
-            const keys = await this.loadJwks(issuerConfig.jwksUri, forceRefresh);
+        const verifyWithKeys = (keys: readonly JwkKey[]): boolean => {
             const candidates = this.findMatchingKeys(keys, kid, typedAlg);
             for (const jwk of candidates) {
                 try {
@@ -236,7 +315,12 @@ export class JwksIdTokenVerifier {
             return false;
         };
 
-        const verified = (await tryVerify(false)) || (await tryVerify(true));
+        const initialKeys = await this.loadJwks(issuerConfig.jwksUri, false);
+        let verified = verifyWithKeys(initialKeys);
+        if (!verified && this.shouldForceRefresh(issuerConfig.jwksUri, initialKeys, kid)) {
+            const refreshedKeys = await this.loadJwks(issuerConfig.jwksUri, true);
+            verified = verifyWithKeys(refreshedKeys);
+        }
         if (!verified) {
             throw AppError.unauthorized("Invalid OIDC ID token signature");
         }

@@ -1,3 +1,5 @@
+import { isPlainObject } from "../object/index.js";
+
 export type BaseErrorCode =
     | "BAD_REQUEST"
     | "VALIDATION_ERROR"
@@ -33,9 +35,8 @@ export class AppError<TCode extends string = BaseErrorCode> extends Error {
         optionsOrDetails?: AppErrorOptions | unknown,
     ) {
         const isOptions =
-            typeof optionsOrDetails === "object" &&
-            optionsOrDetails !== null &&
-            ("cause" in optionsOrDetails || "details" in optionsOrDetails) &&
+            isPlainObject(optionsOrDetails) &&
+            (Object.hasOwn(optionsOrDetails, "cause") || Object.hasOwn(optionsOrDetails, "details")) &&
             Object.keys(optionsOrDetails).every((k) => k === "cause" || k === "details");
 
         const cause = isOptions ? (optionsOrDetails as AppErrorOptions).cause : undefined;
