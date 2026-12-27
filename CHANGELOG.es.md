@@ -6,6 +6,18 @@ Todas las publicaciones automáticas en npm y cambios de `@co-company/utils` se 
 
 <!-- releases -->
 
+## [v1.2.2] - 2026-12-27
+
+- **Paquete npm:** [`@co-company/utils@1.2.2`](https://www.npmjs.com/package/@co-company/utils/v/1.2.2)
+- **Publicado en (UTC):** `2026-12-27T23:30:41.441458984Z`
+- **Tipo de versión:** `patch` | **Pipeline:** GitHub Actions | **Commit:** `54108d8`
+
+### Correcciones
+- fix: bugs (`b2fbe7e`)
+
+### Mantenimiento y otros cambios
+- Merge branch 'main' of https://github.com/COCompany-Packages/utils (`54108d8`)
+
 ## [v1.2.1] - 2026-12-24
 
 - **Paquete npm:** [`@co-company/utils@1.2.1`](https://www.npmjs.com/package/@co-company/utils/v/1.2.1)
