@@ -2,7 +2,7 @@
 
 > **Idioma:** [English](./README.md) | **Español**
 
-Librería centralizada de utilidades TypeScript para **C. O. Company**, sin dependencias de runtime y **100 % nativa en TC39 Temporal API**, con 13 **Patrones de Diseño** funcionales y *tree-shakeables* (`@co-company/utils/patterns`), utilidades temporales, errores estructurados, paginación por cursor y offset, parsers de documentos (DOCX/XLSX/CSV), criptografía/JWT/almacenamiento para Node.js, webhooks HMAC y verificación OIDC JWKS.
+Librería centralizada de utilidades TypeScript para **C. O. Company**, sin dependencias de runtime y **100 % nativa en TC39 Temporal API**, con **24 Patrones de Diseño y Registros Multi-Archivo** funcionales y *tree-shakeables* (`@co-company/utils/patterns`), utilidades temporales, errores estructurados, paginación por cursor y offset, parsers de documentos (DOCX/XLSX/CSV), criptografía/JWT/almacenamiento para Node.js, webhooks HMAC y verificación OIDC JWKS.
 
 - **Cero dependencias de runtime** y salida dual **ESM + CJS** con declaraciones `.d.ts`.
 - **100 % TC39 `Temporal` API** (cero usos de `Date` legado).
@@ -24,7 +24,7 @@ npm install @co-company/utils
 | Subruta | Contenido |
 | --- | --- |
 | `@co-company/utils` | Punto de entrada isomórfico (seguro en navegador, SSR y Node.js — excluye módulos `node:*`) |
-| `@co-company/utils/patterns` | 13 patrones de diseño funcionales (*tree-shakeables*): `Result`, `Pipeline`, `Observer`, `Pub/Sub`, `Strategy`, `Factory`, `Builder`, `Singleton`, `Command`, `State Machine`, `Chain of Responsibility`, `Decorator` y `Retry` |
+| `@co-company/utils/patterns` | 24 patrones de diseño funcionales con registros multi-archivo: `Registry`, `Mediator`, `Factory`, `Abstract Factory`, `Builder`, `Prototype`, `Singleton`, `Composite`, `Decorator`, `Flyweight`, `Proxy`, `Chain of Responsibility`, `Command`, `Async Iterator`, `Memento`, `Observer`, `Pub/Sub`, `State Machine`, `Strategy`, `Template Method`, `Visitor`, `Result`, `Pipeline` y `Retry` |
 | `@co-company/utils/temporal` | Conversiones TC39 `Temporal`, aritmética, duraciones de calendario con DST, comparaciones y formateo |
 | `@co-company/utils/errors` | `AppError`, `BaseErrorCode`, `isAppError` |
 | `@co-company/utils/string` | `slugify`, `capitalize`, `toTitleCase`, `escapeHtml`, `isUuid`, `generateUuid`, `safeDecodeURIComponent` |
@@ -46,11 +46,49 @@ npm install @co-company/utils
 
 ---
 
-## 1. Patrones de Diseño (`@co-company/utils/patterns`)
+## 1. Patrones de Diseño y Registros Multi-Archivo (`@co-company/utils/patterns`)
 
-Los 13 patrones priorizan funciones puras y genéricos estrictos de TypeScript. Ver también [src/patterns/README.es.md](./src/patterns/README.es.md).
+Los **24** patrones priorizan funciones puras, genéricos estrictos de TypeScript y *tree-shaking* — y cada patrón soporta tanto uso independiente como **registro y acceso entre archivos** mediante su registro propio (`create*Registry`), `createMediator` o el contenedor universal `createRegistry` + `createToken`.
 
-### Result (`Ok` / `Err`, `map`, `flatMap`, `match`, `fromPromise`, `all`)
+Consulta el índice completo en [src/patterns/README.es.md](./src/patterns/README.es.md) y la guía detallada de cada patrón en [`docs/patterns/`](./docs/patterns/registry.es.md):
+
+| Categoría | Patrones y guías detalladas |
+| --- | --- |
+| **Coordinación** | [Registry](./docs/patterns/registry.es.md) · [Mediator](./docs/patterns/mediator.es.md) |
+| **Creacionales** | [Factory](./docs/patterns/factory.es.md) · [Abstract Factory](./docs/patterns/abstract-factory.es.md) · [Builder](./docs/patterns/builder.es.md) · [Prototype](./docs/patterns/prototype.es.md) · [Singleton](./docs/patterns/singleton.es.md) |
+| **Estructurales** | [Composite](./docs/patterns/composite.es.md) · [Decorator](./docs/patterns/decorator.es.md) · [Flyweight](./docs/patterns/flyweight.es.md) · [Proxy](./docs/patterns/proxy.es.md) |
+| **Comportamiento** | [Chain of Responsibility](./docs/patterns/chain-of-responsibility.es.md) · [Command](./docs/patterns/command.es.md) · [Async Iterator](./docs/patterns/iterator.es.md) · [Memento](./docs/patterns/memento.es.md) · [Observer](./docs/patterns/observer.es.md) · [Pub/Sub](./docs/patterns/pubsub.es.md) · [State Machine](./docs/patterns/state-machine.es.md) · [Strategy](./docs/patterns/strategy.es.md) · [Template Method](./docs/patterns/template-method.es.md) · [Visitor](./docs/patterns/visitor.es.md) |
+| **Flujo y Resiliencia** | [Result](./docs/patterns/result.es.md) · [Pipeline](./docs/patterns/pipeline.es.md) · [Retry](./docs/patterns/retry.es.md) |
+
+### Registro Multi-Archivo y Mediator (`createRegistry`, `createToken`, `createMediator`)
+```ts
+import { createMediator, createRegistry, createToken } from '@co-company/utils/patterns';
+
+// Tokens y mediador compartidos (ej. src/app-registry.ts)
+export const TAX_RATE = createToken<number>('tax-rate');
+export const registry = createRegistry({ allowOverwrite: false });
+
+interface Requests {
+  'invoice.total': { request: { subtotal: number }; response: number };
+}
+interface Events {
+  'invoice.calculated': { total: number };
+}
+export const mediator = createMediator<Requests, Events>();
+
+// Archivo A: registrar una vez
+registry.register(TAX_RATE, 0.19);
+mediator.register('invoice.total', async ({ subtotal }) => {
+  const total = subtotal * (1 + registry.resolve(TAX_RATE));
+  await mediator.publish('invoice.calculated', { total });
+  return total;
+});
+
+// Archivo B: consumir sin importar al Archivo A
+const total = await mediator.send('invoice.total', { subtotal: 100 }); // 119
+```
+
+### Result (`Ok` / `Err`, `map`, `flatMap`, `match`, `fromPromise`, `all`, `createErrorMapperRegistry`)
 ```ts
 import { ok, err, map, flatMap, match, fromPromise, all } from '@co-company/utils/patterns';
 
@@ -65,7 +103,7 @@ const combined = all([ok(1), ok('listo')] as const); // Ok<[number, string]>
 const safeFetch = await fromPromise(fetch('https://api.example.com/health'));
 ```
 
-### Pipeline y Pipeline observable (`createPipeline`, `executeObservablePipeline`, `ResultPipeline`)
+### Pipeline y Pipeline observable (`createPipeline`, `executeObservablePipeline`, `ResultPipeline`, `createPipelineRegistry`)
 ```ts
 import { createPipeline, executeObservablePipeline } from '@co-company/utils/patterns';
 
@@ -86,7 +124,7 @@ const run = await executeObservablePipeline(
 );
 ```
 
-### Observer y Pub/Sub tipado (`createObservable`, `createEventEmitter`)
+### Observer y Pub/Sub tipado (`createObservable`, `createEventEmitter`, `createObservableRegistry`, `createEventBusRegistry`)
 ```ts
 import { createObservable, createEventEmitter } from '@co-company/utils/patterns';
 
@@ -105,12 +143,14 @@ bus.emit('user:created', { id: 'u1', email: 'ana@example.com' });
 off();
 ```
 
-### Strategy, Factory, Builder y Singleton seguro
+### Creacionales: Strategy, Factory, Abstract Factory, Builder, Prototype y Singleton seguro
 ```ts
 import {
   createStrategyRegistry,
   createFactory,
+  createAbstractFactory,
   createBuilder,
+  createPrototypeRegistry,
   createSingleton,
 } from '@co-company/utils/patterns';
 
@@ -122,63 +162,79 @@ const pricing = createStrategyRegistry<'standard' | 'vip', number, number>({
 const finalPrice = pricing.execute('vip', 100); // 80
 
 // Factory
-const parserFactory = createFactory<'json' | 'text', string, unknown>({
+const parserFactory = createFactory<'json' | 'text', [string], unknown>({
   json: (raw) => JSON.parse(raw),
   text: (raw) => raw.trim(),
 });
 const parsedObj = parserFactory.create('json', '{"ok":true}');
 
-// Builder (inmutable)
-interface QuerySpec { table: string; limit: number }
-const query = createBuilder<QuerySpec>({ table: 'users', limit: 20 })
-  .with('limit', 50)
-  .build();
+// Abstract Factory
+const cloud = createAbstractFactory<'aws' | 'local', { storage: (b: string) => string }>({
+  aws: { storage: (b) => `s3://${b}` },
+  local: { storage: (b) => `file://${b}` },
+});
+const bucketUri = cloud.create('aws', 'storage', 'uploads'); // "s3://uploads"
+
+// Builder (inmutable) y Prototype
+const query = createBuilder({ table: 'users', limit: 20 }).with('limit', 50).build();
+const roles = createPrototypeRegistry({ admin: { name: 'Admin', perms: ['read', 'write'] } });
+const customAdmin = roles.clone('admin', { name: 'Owner' });
 
 // Singleton seguro (perezoso y reiniciable en tests)
 const dbPool = createSingleton(() => ({ connectedAt: Temporal.Now.instant() }));
 const instance = dbPool.get();
 ```
 
-### Command (Undo/Redo), State Machine, Chain of Responsibility, Decorator y Retry
+### Estructurales y Comportamiento: Composite, Flyweight, Proxy, Command, Memento, FSM, Chain, Decorator, Template Method, Visitor, Async Iterator y Retry
 ```ts
 import {
   createCommandInvoker,
+  createMementoCaretaker,
   createStateMachine,
-  createChain,
+  createChainRegistry,
+  createFlyweightPool,
+  createLazyProxy,
+  createTemplateMethod,
+  createVisitor,
   decorate,
   withMemoize,
   retry,
 } from '@co-company/utils/patterns';
 
-// Command con Undo/Redo
+// Command con Undo/Redo y Memento
 let count = 0;
 const invoker = createCommandInvoker();
-invoker.execute({ execute: () => { count += 1; }, undo: () => { count -= 1; } });
-invoker.undo(); // count === 0
+await invoker.execute({ execute: () => { count += 1; }, undo: () => { count -= 1; } });
+await invoker.undo(); // count === 0
+
+const drafts = createMementoCaretaker({ title: 'v1' });
+drafts.save({ title: 'v2' });
+drafts.undo(); // { title: 'v1' }
 
 // Máquina de estados finitos
 const orderSm = createStateMachine<'draft' | 'paid' | 'shipped', 'pay' | 'ship'>({
   initial: 'draft',
-  transitions: {
-    draft: { pay: 'paid' },
-    paid: { ship: 'shipped' },
-  },
+  transitions: { draft: { pay: 'paid' }, paid: { ship: 'shipped' }, shipped: {} },
 });
-orderSm.send('pay'); // 'paid'
+orderSm.send('pay'); // { changed: true, state: 'paid', ... }
 
-// Chain of Responsibility
-const authChain = createChain<string, string>()
-  .use((req, next) => (req.startsWith('Bearer ') ? req.slice(7) : next(req)))
-  .use(() => 'anonymous');
+// Chain of Responsibility con registro y prioridades
+const authChain = createChainRegistry<string, string>({ fallback: () => 'anonymous' });
+authChain.register('bearer', (req, next) => (req.startsWith('Bearer ') ? req.slice(7) : next(req)), { priority: 1 });
 const token = await authChain.execute('Bearer abc123'); // 'abc123'
 
-// Decoradores funcionales
+// Flyweight, Lazy Proxy, Decorator, Template Method, Visitor y Retry
+const styles = createFlyweightPool((s: { font: string; size: number }) => ({ ...s }), { maxSize: 100 });
+const heavy = createLazyProxy(() => ({ ready: true }));
 const fastFn = decorate((n: number) => n * n, withMemoize());
-
-// Retry con backoff Temporal y jitter
+const slugFlow = createTemplateMethod<string, string>({ prepare: (s) => s.trim(), execute: (s) => s.toLowerCase() });
+const evalNode = createVisitor<{ type: 'a'; n: number } | { type: 'b'; s: string }, string>({
+  a: ({ n }) => `#${n}`,
+  b: ({ s }) => s,
+});
 const payload = await retry(
   async () => fetch('https://api.example.com/status').then((r) => r.json()),
-  { maxAttempts: 3, baseDelayMs: 100, jitter: true },
+  { maxRetries: 3, baseDelayMs: 100, jitter: true },
 );
 ```
 
@@ -302,6 +358,20 @@ const valid = verifyWebhookSignature('{"event":"order.paid"}', sig, 'whsec_123')
 // Protección contra path traversal
 const safePath = resolveSafeSubpath('/var/uploads', 'avatars', 'user-1.png');
 ```
+
+---
+
+## Documentación detallada (`docs/`)
+
+Cada módulo cuenta con una guía bilingüe dedicada con tablas completas de tipos/interfaces/funciones y múltiples ejemplos concretos:
+
+| Carpeta | Guías |
+| --- | --- |
+| **`docs/core/`** | [types](./docs/core/types.es.md) · [errors](./docs/core/errors.es.md) · [string](./docs/core/string.es.md) · [number](./docs/core/number.es.md) · [object](./docs/core/object.es.md) · [color](./docs/core/color.es.md) · [temporal](./docs/core/temporal.es.md) |
+| **`docs/data/`** | [pagination](./docs/data/pagination.es.md) · [documents](./docs/data/documents.es.md) · [stores](./docs/data/stores.es.md) |
+| **`docs/web/`** | [http](./docs/web/http.es.md) · [env](./docs/web/env.es.md) · [polling](./docs/web/polling.es.md) · [browser](./docs/web/browser.es.md) |
+| **`docs/server/`** | [node](./docs/server/node.es.md) · [webhooks](./docs/server/webhooks.es.md) · [oidc](./docs/server/oidc.es.md) · [nestjs](./docs/server/nestjs.es.md) |
+| **`docs/patterns/`** | [registry](./docs/patterns/registry.es.md) · [mediator](./docs/patterns/mediator.es.md) · [factory](./docs/patterns/factory.es.md) · [abstract-factory](./docs/patterns/abstract-factory.es.md) · [builder](./docs/patterns/builder.es.md) · [prototype](./docs/patterns/prototype.es.md) · [singleton](./docs/patterns/singleton.es.md) · [composite](./docs/patterns/composite.es.md) · [decorator](./docs/patterns/decorator.es.md) · [flyweight](./docs/patterns/flyweight.es.md) · [proxy](./docs/patterns/proxy.es.md) · [chain-of-responsibility](./docs/patterns/chain-of-responsibility.es.md) · [command](./docs/patterns/command.es.md) · [iterator](./docs/patterns/iterator.es.md) · [memento](./docs/patterns/memento.es.md) · [observer](./docs/patterns/observer.es.md) · [pubsub](./docs/patterns/pubsub.es.md) · [state-machine](./docs/patterns/state-machine.es.md) · [strategy](./docs/patterns/strategy.es.md) · [template-method](./docs/patterns/template-method.es.md) · [visitor](./docs/patterns/visitor.es.md) · [result](./docs/patterns/result.es.md) · [pipeline](./docs/patterns/pipeline.es.md) · [retry](./docs/patterns/retry.es.md) |
 
 ---
 

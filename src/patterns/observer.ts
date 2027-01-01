@@ -188,3 +188,88 @@ export function createObservable<T>(): Subject<T> {
 
     return subject;
 }
+
+export type ObservableChannelMap<T> = {
+    readonly [K in keyof T]: unknown;
+};
+
+export interface ObservableRegistry<TChannels extends ObservableChannelMap<TChannels>> {
+    register<K extends keyof TChannels & string>(
+        key: K,
+        subject?: Subject<TChannels[K]>,
+    ): Subject<TChannels[K]>;
+    get<K extends keyof TChannels & string>(key: K): Subject<TChannels[K]>;
+    subscribe<K extends keyof TChannels & string>(
+        key: K,
+        observer: Observer<TChannels[K]>,
+    ): Unsubscribe;
+    next<K extends keyof TChannels & string>(key: K, value: TChannels[K]): void;
+    has<K extends keyof TChannels & string>(key: K): boolean;
+    keys(): readonly (keyof TChannels & string)[];
+    unregister<K extends keyof TChannels & string>(key: K): boolean;
+    completeAll(): void;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named `Subject` channels allowing decoupled files to
+ * subscribe to and emit on shared reactive streams.
+ */
+export function createObservableRegistry<
+    TChannels extends ObservableChannelMap<TChannels>,
+>(): ObservableRegistry<TChannels> {
+    const channels = new Map<string, Subject<unknown>>();
+
+    const getOrCreate = <K extends keyof TChannels & string>(key: K): Subject<TChannels[K]> => {
+        let existing = channels.get(key);
+        if (!existing) {
+            existing = createObservable<unknown>();
+            channels.set(key, existing);
+        }
+        return existing as Subject<TChannels[K]>;
+    };
+
+    return {
+        register<K extends keyof TChannels & string>(
+            key: K,
+            subject?: Subject<TChannels[K]>,
+        ): Subject<TChannels[K]> {
+            const instance = subject ?? createObservable<TChannels[K]>();
+            channels.set(key, instance as Subject<unknown>);
+            return instance;
+        },
+        get: getOrCreate,
+        subscribe<K extends keyof TChannels & string>(
+            key: K,
+            observer: Observer<TChannels[K]>,
+        ): Unsubscribe {
+            return getOrCreate(key).subscribe(observer);
+        },
+        next<K extends keyof TChannels & string>(key: K, value: TChannels[K]): void {
+            getOrCreate(key).next(value);
+        },
+        has<K extends keyof TChannels & string>(key: K): boolean {
+            return channels.has(key);
+        },
+        keys(): readonly (keyof TChannels & string)[] {
+            return Array.from(channels.keys()) as Array<keyof TChannels & string>;
+        },
+        unregister<K extends keyof TChannels & string>(key: K): boolean {
+            const existing = channels.get(key);
+            if (!existing) return false;
+            existing.complete();
+            return channels.delete(key);
+        },
+        completeAll(): void {
+            for (const subject of channels.values()) {
+                subject.complete();
+            }
+        },
+        clear(): void {
+            for (const subject of channels.values()) {
+                subject.complete();
+            }
+            channels.clear();
+        },
+    };
+}

@@ -115,3 +115,80 @@ export function all<const TResults extends readonly Result<unknown, unknown>[]>(
         },
     );
 }
+
+export type ErrorMapperFn<E> = (reason: unknown) => E;
+
+export interface CreateErrorMapperRegistryOptions<E> {
+    readonly fallback?: ErrorMapperFn<E> | undefined;
+    readonly allowOverwrite?: boolean | undefined;
+}
+
+export interface ErrorMapperRegistry<TKey extends string, E = AppError> {
+    register(key: TKey, mapper: ErrorMapperFn<E>): ErrorMapperRegistry<TKey, E>;
+    unregister(key: TKey): boolean;
+    has(key: string): key is TKey;
+    keys(): readonly TKey[];
+    resolve(key: TKey): ErrorMapperFn<E>;
+    map(key: TKey, reason: unknown): E;
+    tryCatch<T>(key: TKey, fn: () => T): Result<T, E>;
+    fromPromise<T>(key: TKey, promise: Promise<T>): Promise<Result<T, E>>;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named error mappers for normalizing exceptions into typed
+ * `Result<T, E>` errors across domain boundaries (`"http"`, `"db"`, `"validation"`, etc.).
+ */
+export function createErrorMapperRegistry<TKey extends string, E = AppError>(
+    initial: Partial<Record<TKey, ErrorMapperFn<E>>> = {},
+    options: CreateErrorMapperRegistryOptions<E> = {},
+): ErrorMapperRegistry<TKey, E> {
+    const allowOverwrite = options.allowOverwrite ?? true;
+    const mappers = new Map<TKey, ErrorMapperFn<E>>();
+
+    for (const [k, fn] of Object.entries(initial) as Array<[TKey, ErrorMapperFn<E> | undefined]>) {
+        if (fn) {
+            mappers.set(k, fn);
+        }
+    }
+
+    const registry: ErrorMapperRegistry<TKey, E> = {
+        register(key, mapper) {
+            if (!allowOverwrite && mappers.has(key)) {
+                throw new Error(`Error mapper "${key}" is already registered`);
+            }
+            mappers.set(key, mapper);
+            return registry;
+        },
+        unregister(key) {
+            return mappers.delete(key);
+        },
+        has(key): key is TKey {
+            return mappers.has(key as TKey);
+        },
+        keys() {
+            return Array.from(mappers.keys());
+        },
+        resolve(key) {
+            const found = mappers.get(key) ?? options.fallback;
+            if (!found) {
+                throw new Error(`No error mapper registered for key "${key}"`);
+            }
+            return found;
+        },
+        map(key, reason) {
+            return registry.resolve(key)(reason);
+        },
+        tryCatch<T>(key: TKey, fn: () => T): Result<T, E> {
+            return tryCatch(fn, registry.resolve(key));
+        },
+        fromPromise<T>(key: TKey, promise: Promise<T>): Promise<Result<T, E>> {
+            return fromPromise(promise, registry.resolve(key));
+        },
+        clear() {
+            mappers.clear();
+        },
+    };
+
+    return registry;
+}

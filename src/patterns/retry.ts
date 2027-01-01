@@ -104,3 +104,81 @@ export async function retryResult<T, E = unknown>(
         return err(options.mapError ? options.mapError(error) : (error as E));
     }
 }
+
+export interface CreateRetryPolicyRegistryOptions {
+    readonly allowOverwrite?: boolean | undefined;
+}
+
+export interface RetryPolicyRegistry<TKey extends string> {
+    register(key: TKey, policy: RetryOptions): RetryPolicyRegistry<TKey>;
+    unregister(key: TKey): boolean;
+    has(key: string): key is TKey;
+    keys(): readonly TKey[];
+    get(key: TKey): Readonly<RetryOptions>;
+    run<T>(
+        key: TKey,
+        operation: (attempt: number) => Promise<T> | T,
+        overrides?: RetryOptions,
+    ): Promise<T>;
+    runResult<T, E = unknown>(
+        key: TKey,
+        operation: (attempt: number) => Promise<T> | T,
+        overrides?: RetryOptions & { readonly mapError?: (error: unknown) => E },
+    ): Promise<Result<T, E>>;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named retry policies (e.g. `"http-read"`, `"webhook"`, `"db-write"`)
+ * reusable across services with per-call overrides.
+ */
+export function createRetryPolicyRegistry<TKey extends string>(
+    initial: Partial<Record<TKey, RetryOptions>> = {},
+    options: CreateRetryPolicyRegistryOptions = {},
+): RetryPolicyRegistry<TKey> {
+    const allowOverwrite = options.allowOverwrite ?? true;
+    const policies = new Map<TKey, Readonly<RetryOptions>>();
+
+    for (const [k, policy] of Object.entries(initial) as Array<[TKey, RetryOptions | undefined]>) {
+        if (policy) {
+            policies.set(k, Object.freeze({ ...policy }));
+        }
+    }
+
+    const registry: RetryPolicyRegistry<TKey> = {
+        register(key, policy) {
+            if (!allowOverwrite && policies.has(key)) {
+                throw new Error(`Retry policy "${key}" is already registered`);
+            }
+            policies.set(key, Object.freeze({ ...policy }));
+            return registry;
+        },
+        unregister(key) {
+            return policies.delete(key);
+        },
+        has(key): key is TKey {
+            return policies.has(key as TKey);
+        },
+        keys() {
+            return Array.from(policies.keys());
+        },
+        get(key) {
+            const found = policies.get(key);
+            if (!found) {
+                throw new Error(`No retry policy registered for key "${key}"`);
+            }
+            return found;
+        },
+        run(key, operation, overrides = {}) {
+            return retry(operation, { ...registry.get(key), ...overrides });
+        },
+        runResult(key, operation, overrides = {}) {
+            return retryResult(operation, { ...registry.get(key), ...overrides });
+        },
+        clear() {
+            policies.clear();
+        },
+    };
+
+    return registry;
+}

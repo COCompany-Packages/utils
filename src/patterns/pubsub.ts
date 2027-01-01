@@ -245,3 +245,69 @@ export class InMemoryEventBus implements IEventBus {
         }
     }
 }
+
+export type EventBusChannelMap<T> = {
+    readonly [K in keyof T]: EventMap;
+};
+
+export interface EventBusRegistry<TBuses extends EventBusChannelMap<TBuses>> {
+    register<K extends keyof TBuses & string>(
+        key: K,
+        emitter?: TypedEventEmitter<TBuses[K]>,
+    ): TypedEventEmitter<TBuses[K]>;
+    get<K extends keyof TBuses & string>(key: K): TypedEventEmitter<TBuses[K]>;
+    has<K extends keyof TBuses & string>(key: K): boolean;
+    keys(): readonly (keyof TBuses & string)[];
+    unregister<K extends keyof TBuses & string>(key: K): boolean;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named typed Pub/Sub event emitters (e.g. `"auth"`, `"billing"`, `"ui"`).
+ */
+export function createEventBusRegistry<TBuses extends EventBusChannelMap<TBuses>>(
+    defaultOptions: CreateEventEmitterOptions = {},
+): EventBusRegistry<TBuses> {
+    const buses = new Map<string, TypedEventEmitter<EventMap>>();
+
+    const getOrCreate = <K extends keyof TBuses & string>(
+        key: K,
+    ): TypedEventEmitter<TBuses[K]> => {
+        let existing = buses.get(key);
+        if (!existing) {
+            existing = createEventEmitter<EventMap>(defaultOptions);
+            buses.set(key, existing);
+        }
+        return existing as unknown as TypedEventEmitter<TBuses[K]>;
+    };
+
+    return {
+        register<K extends keyof TBuses & string>(
+            key: K,
+            emitter?: TypedEventEmitter<TBuses[K]>,
+        ): TypedEventEmitter<TBuses[K]> {
+            const instance = emitter ?? createEventEmitter<TBuses[K]>(defaultOptions);
+            buses.set(key, instance as unknown as TypedEventEmitter<EventMap>);
+            return instance;
+        },
+        get: getOrCreate,
+        has<K extends keyof TBuses & string>(key: K): boolean {
+            return buses.has(key);
+        },
+        keys(): readonly (keyof TBuses & string)[] {
+            return Array.from(buses.keys()) as Array<keyof TBuses & string>;
+        },
+        unregister<K extends keyof TBuses & string>(key: K): boolean {
+            const existing = buses.get(key);
+            if (!existing) return false;
+            existing.clear();
+            return buses.delete(key);
+        },
+        clear(): void {
+            for (const bus of buses.values()) {
+                bus.clear();
+            }
+            buses.clear();
+        },
+    };
+}

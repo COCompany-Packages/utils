@@ -262,3 +262,89 @@ export function compose<TCtx>(middlewares: readonly Middleware<TCtx>[]): Middlew
         await dispatch(0);
     };
 }
+
+export interface PipelineSpec<TInput = unknown, TOutput = unknown> {
+    readonly input: TInput;
+    readonly output: TOutput;
+}
+
+export type PipelineMap<T> = {
+    readonly [K in keyof T]: PipelineSpec;
+};
+
+export interface CreatePipelineRegistryOptions {
+    readonly allowOverwrite?: boolean | undefined;
+}
+
+export interface PipelineRegistry<TPipelines extends PipelineMap<TPipelines>> {
+    register<K extends keyof TPipelines & string>(
+        key: K,
+        pipeline: Pipeline<TPipelines[K]["input"], TPipelines[K]["output"]>,
+    ): PipelineRegistry<TPipelines>;
+    get<K extends keyof TPipelines & string>(
+        key: K,
+    ): Pipeline<TPipelines[K]["input"], TPipelines[K]["output"]>;
+    execute<K extends keyof TPipelines & string>(
+        key: K,
+        input: TPipelines[K]["input"],
+        contextInit?: Partial<PipelineContext>,
+    ): Promise<TPipelines[K]["output"]>;
+    has<K extends keyof TPipelines & string>(key: K): boolean;
+    keys(): readonly (keyof TPipelines & string)[];
+    unregister<K extends keyof TPipelines & string>(key: K): boolean;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named typed `Pipeline` instances so any module can execute
+ * shared multi-stage workflows by key.
+ */
+export function createPipelineRegistry<TPipelines extends PipelineMap<TPipelines>>(
+    options: CreatePipelineRegistryOptions = {},
+): PipelineRegistry<TPipelines> {
+    const allowOverwrite = options.allowOverwrite ?? true;
+    const pipelines = new Map<string, Pipeline<unknown, unknown>>();
+
+    const registry: PipelineRegistry<TPipelines> = {
+        register<K extends keyof TPipelines & string>(
+            key: K,
+            pipeline: Pipeline<TPipelines[K]["input"], TPipelines[K]["output"]>,
+        ) {
+            if (!allowOverwrite && pipelines.has(key)) {
+                throw new Error(`Pipeline "${key}" is already registered`);
+            }
+            pipelines.set(key, pipeline as unknown as Pipeline<unknown, unknown>);
+            return registry;
+        },
+        get<K extends keyof TPipelines & string>(
+            key: K,
+        ): Pipeline<TPipelines[K]["input"], TPipelines[K]["output"]> {
+            const found = pipelines.get(key);
+            if (!found) {
+                throw new Error(`No pipeline registered for key "${key}"`);
+            }
+            return found as unknown as Pipeline<TPipelines[K]["input"], TPipelines[K]["output"]>;
+        },
+        execute<K extends keyof TPipelines & string>(
+            key: K,
+            input: TPipelines[K]["input"],
+            contextInit?: Partial<PipelineContext>,
+        ): Promise<TPipelines[K]["output"]> {
+            return registry.get(key).execute(input, contextInit);
+        },
+        has<K extends keyof TPipelines & string>(key: K): boolean {
+            return pipelines.has(key);
+        },
+        keys(): readonly (keyof TPipelines & string)[] {
+            return Array.from(pipelines.keys()) as Array<keyof TPipelines & string>;
+        },
+        unregister<K extends keyof TPipelines & string>(key: K): boolean {
+            return pipelines.delete(key);
+        },
+        clear(): void {
+            pipelines.clear();
+        },
+    };
+
+    return registry;
+}

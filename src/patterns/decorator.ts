@@ -186,3 +186,88 @@ export type AnyDecoratorContext =
     | ClassGetterDecoratorContext
     | ClassSetterDecoratorContext
     | ClassAccessorDecoratorContext;
+
+export type AnyFunctionDecorator = FunctionDecorator<readonly unknown[], unknown>;
+
+export interface CreateDecoratorRegistryOptions {
+    readonly allowOverwrite?: boolean | undefined;
+}
+
+export interface DecoratorRegistry<TKey extends string> {
+    register<TArgs extends readonly unknown[], TResult>(
+        key: TKey,
+        decorator: FunctionDecorator<TArgs, TResult>,
+    ): DecoratorRegistry<TKey>;
+    unregister(key: TKey): boolean;
+    has(key: string): key is TKey;
+    keys(): readonly TKey[];
+    resolve(key: TKey): AnyFunctionDecorator;
+    apply<TArgs extends readonly unknown[], TResult>(
+        fn: (...args: TArgs) => TResult,
+        keys: readonly TKey[],
+    ): (...args: TArgs) => TResult;
+    clear(): void;
+}
+
+/**
+ * Cross-file registry of named functional decorators (e.g. `"memoize"`, `"timing"`, `"audit"`)
+ * that can be composed in order onto any function via `.apply(fn, ["memoize", "timing"])`.
+ */
+export function createDecoratorRegistry<TKey extends string>(
+    initial: Partial<Record<TKey, AnyFunctionDecorator>> = {},
+    options: CreateDecoratorRegistryOptions = {},
+): DecoratorRegistry<TKey> {
+    const allowOverwrite = options.allowOverwrite ?? true;
+    const decoratorsMap = new Map<TKey, AnyFunctionDecorator>();
+
+    for (const [k, dec] of Object.entries(initial) as Array<
+        [TKey, AnyFunctionDecorator | undefined]
+    >) {
+        if (dec) {
+            decoratorsMap.set(k, dec);
+        }
+    }
+
+    const registry: DecoratorRegistry<TKey> = {
+        register<TArgs extends readonly unknown[], TResult>(
+            key: TKey,
+            decorator: FunctionDecorator<TArgs, TResult>,
+        ) {
+            if (!allowOverwrite && decoratorsMap.has(key)) {
+                throw new Error(`Decorator "${key}" is already registered`);
+            }
+            decoratorsMap.set(key, decorator as unknown as AnyFunctionDecorator);
+            return registry;
+        },
+        unregister(key) {
+            return decoratorsMap.delete(key);
+        },
+        has(key): key is TKey {
+            return decoratorsMap.has(key as TKey);
+        },
+        keys() {
+            return Array.from(decoratorsMap.keys());
+        },
+        resolve(key) {
+            const found = decoratorsMap.get(key);
+            if (!found) {
+                throw new Error(`No decorator registered for key "${key}"`);
+            }
+            return found;
+        },
+        apply<TArgs extends readonly unknown[], TResult>(
+            fn: (...args: TArgs) => TResult,
+            keys: readonly TKey[],
+        ): (...args: TArgs) => TResult {
+            const resolved = keys.map(
+                (key) => registry.resolve(key) as unknown as FunctionDecorator<TArgs, TResult>,
+            );
+            return decorate(fn, ...resolved);
+        },
+        clear() {
+            decoratorsMap.clear();
+        },
+    };
+
+    return registry;
+}
