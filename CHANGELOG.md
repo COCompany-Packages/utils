@@ -6,6 +6,15 @@ All automated npm releases and changes for `@co-company/utils` are recorded in t
 
 <!-- releases -->
 
+## [v1.3.0] - 2027-01-01
+
+- **npm package:** [`@co-company/utils@1.3.0`](https://www.npmjs.com/package/@co-company/utils/v/1.3.0)
+- **Published at (UTC):** `2027-01-01T01:20:04.301096924Z`
+- **Release type:** `minor` | **Pipeline:** GitHub Actions | **Commit:** `5dffef1`
+
+### Features
+- feat: docs and contents all (`5dffef1`)
+
 ## [v1.2.2] - 2026-12-27
 
 - **npm package:** [`@co-company/utils@1.2.2`](https://www.npmjs.com/package/@co-company/utils/v/1.2.2)
